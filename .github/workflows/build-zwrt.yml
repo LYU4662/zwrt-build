@@ -27,6 +27,8 @@ env:
   ZWRT_BRANCH: next
   # bin/targets/ 下的相对路径
   TARGET_SUBPATH: zte/zx279133
+  # 本次编译的机型（需与 configs/my.config 中的 DEVICE_ 行保持一致）
+  DEVICES: star_sg350h zte_f7005mv3 skyworth_sk-d849n-cu
   # 按编译器内容哈希校验，避免 CI 每次重建 toolchain 导致 ccache 失效
   CCACHE_COMPILERCHECK: content
   CCACHE_SLOPPINESS: file_macro,locale,time_macros
@@ -126,9 +128,15 @@ jobs:
             CCACHE_DIR="$PWD/.ccache" ccache -s || true
           fi
 
-      - name: Collect firmware
+      - name: Verify & collect firmware
         run: |
           mkdir -p release
+          for dev in $DEVICES; do
+            if ! ls "zwrt/bin/targets/${TARGET_SUBPATH}"/*"${dev}"* >/dev/null 2>&1; then
+              echo "::error::没有产出 ${dev} 的固件，请检查 configs/my.config 中的 DEVICE 名称"
+              exit 1
+            fi
+          done
           find "zwrt/bin/targets/${TARGET_SUBPATH}" -maxdepth 1 -type f -exec cp -v {} release/ \;
           ls -lh release/
 
@@ -140,7 +148,8 @@ jobs:
           body: |
             - Source: `fxfall/ZWRT@${{ env.ZWRT_BRANCH }}` (`${{ steps.meta.outputs.sha }}`)
             - Config: `${{ inputs.config_file || 'configs/my.config' }}`
-            - 固件文件位于本 Release；全部 package / kmod 由 `packages` job 单独上传。
+            - 机型：`star_sg350h` / `zte_f7005mv3` / `skyworth_sk-d849n-cu`，按文件名中的机型选择对应固件
+            - 全部 package / kmod 压缩包由 `packages` job 上传到本 Release
           files: release/*
           fail_on_unmatched_files: false
 
@@ -236,6 +245,10 @@ jobs:
           [ -d "zwrt/bin/targets/${TARGET_SUBPATH}/packages" ] && pack "zwrt/bin/targets/${TARGET_SUBPATH}/packages" "zwrt-kmods-packages"
           [ -d "zwrt/bin/packages" ] && pack "zwrt/bin/packages" "zwrt-all-packages"
           ls -lh release/
+          if [ -z "$(ls -A release)" ]; then
+            echo "::error::没有产出任何 package 压缩包"
+            exit 1
+          fi
 
       - name: Upload packages to Release
         uses: softprops/action-gh-release@v2
@@ -245,7 +258,8 @@ jobs:
           body: |
             - Source: `fxfall/ZWRT@${{ env.ZWRT_BRANCH }}` (`${{ needs.firmware.outputs.sha }}`)
             - Config: `${{ inputs.config_file || 'configs/my.config' }}`
+            - 机型：`star_sg350h` / `zte_f7005mv3` / `skyworth_sk-d849n-cu`，按文件名中的机型选择对应固件
             - `zwrt-kmods-packages.tar.zst`：目标平台 kmod 与索引（可直接做本地 kmod 源）
-            - `zwrt-all-packages.tar.zst`：本次编译的全部 apk 包
+            - `zwrt-all-packages.tar.zst`：本次编译的全部 apk 包，解压后 `apk add ./<包名>.apk` 手动安装
           files: release/*
           fail_on_unmatched_files: false
