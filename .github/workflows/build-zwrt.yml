@@ -55,7 +55,8 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y \
+          for i in 1 2 3; do
+            sudo apt-get install -y --fix-missing -o Acquire::Retries=3 \
             ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
             bzip2 ccache clang cmake cpio curl device-tree-compiler file flex gawk gettext \
             gcc-multilib g++-multilib git gperf haveged help2man intltool \
@@ -64,7 +65,11 @@ jobs:
             libssl-dev libtool libyaml-dev lld llvm ninja-build p7zip p7zip-full patch \
             pkgconf python3 python3-pip python3-ply python3-docutils python3-pyelftools \
             qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo time \
-            uglifyjs upx-ucl unzip wget xmlto xsltproc xxd zlib1g-dev zstd
+            uglifyjs upx-ucl unzip wget xmlto xsltproc xxd zlib1g-dev zstd && { ok=1; break; }
+            echo "::warning::依赖安装失败，第 $i 次重试"
+            sudo apt-get update -y
+          done
+          [ -n "${ok:-}" ] || { echo "::error::构建依赖安装失败"; exit 1; }
 
       - name: Clone fxfall/ZWRT
         id: meta
@@ -172,7 +177,8 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y \
+          for i in 1 2 3; do
+            sudo apt-get install -y --fix-missing -o Acquire::Retries=3 \
             ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
             bzip2 ccache clang cmake cpio curl device-tree-compiler file flex gawk gettext \
             gcc-multilib g++-multilib git gperf haveged help2man intltool \
@@ -181,7 +187,11 @@ jobs:
             libssl-dev libtool libyaml-dev lld llvm ninja-build p7zip p7zip-full patch \
             pkgconf python3 python3-pip python3-ply python3-docutils python3-pyelftools \
             qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo time \
-            uglifyjs upx-ucl unzip wget xmlto xsltproc xxd zlib1g-dev zstd
+            uglifyjs upx-ucl unzip wget xmlto xsltproc xxd zlib1g-dev zstd && { ok=1; break; }
+            echo "::warning::依赖安装失败，第 $i 次重试"
+            sudo apt-get update -y
+          done
+          [ -n "${ok:-}" ] || { echo "::error::构建依赖安装失败"; exit 1; }
 
       - name: Clone fxfall/ZWRT
         run: |
