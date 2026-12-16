@@ -153,6 +153,9 @@ jobs:
             fi
           done
           find "zwrt/bin/targets/${TARGET_SUBPATH}" -maxdepth 1 -type f -exec cp -v {} release/ \;
+          # 一键备份刷机脚本随固件一起发布
+          cp -v "${GITHUB_WORKSPACE}/scripts/zwrt-flash.sh" release/
+          chmod +x release/zwrt-flash.sh
           ls -lh release/
 
       - name: Publish GitHub Release
@@ -164,6 +167,7 @@ jobs:
             - Source: `fxfall/ZWRT@${{ env.ZWRT_BRANCH }}` (`${{ steps.meta.outputs.sha }}`)
             - Config: `${{ inputs.config_file || 'configs/my.config' }}`
             - 机型：`star_sg350h` / `zte_f7005mv3` / `skyworth_sk-d849n-cu`，按文件名中的机型选择对应固件
+            - `zwrt-flash.sh`：设备端一键备份+刷机脚本（`sh zwrt-flash.sh all <squashfs-sysupgrade.bin> [备份目录]`）
             - 全部 package / kmod 压缩包由 `packages` job 上传到本 Release
           files: release/*
           fail_on_unmatched_files: false
