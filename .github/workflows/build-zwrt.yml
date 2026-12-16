@@ -1,0 +1,251 @@
+name: Build ZWRT Firmware
+
+on:
+  workflow_dispatch:
+    inputs:
+      config_file:
+        description: "配置文件路径"
+        required: true
+        default: "configs/my.config"
+      build_all_packages:
+        description: "同时编译全部 package 与 kmod（CONFIG_ALL + CONFIG_ALL_KMODS）"
+        type: boolean
+        default: true
+      enable_ccache:
+        description: "启用 ccache + dl 缓存加速"
+        type: boolean
+        default: true
+  # 需要每周自动同步 fxfall/ZWRT 最新代码并发布时取消注释：
+  # schedule:
+  #   - cron: "0 20 * * 0"
+
+permissions:
+  contents: write
+
+env:
+  ZWRT_REPO: https://github.com/fxfall/ZWRT.git
+  ZWRT_BRANCH: next
+  # bin/targets/ 下的相对路径
+  TARGET_SUBPATH: zte/zx279133
+  # 按编译器内容哈希校验，避免 CI 每次重建 toolchain 导致 ccache 失效
+  CCACHE_COMPILERCHECK: content
+  CCACHE_SLOPPINESS: file_macro,locale,time_macros
+  CCACHE_MAXSIZE: 4G
+
+jobs:
+  # ========== 1. 编译固件 ==========
+  firmware:
+    name: Firmware
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      sha: ${{ steps.meta.outputs.sha }}
+    steps:
+      - name: Checkout config repo
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler file flex gawk gettext \
+            gcc-multilib g++-multilib git gperf haveged help2man intltool \
+            lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev \
+            libssl-dev libtool libyaml-dev lld llvm ninja-build p7zip p7zip-full patch \
+            pkgconf python3 python3-pip python3-ply python3-docutils python3-pyelftools \
+            qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo time \
+            uglifyjs upx-ucl unzip wget xmlto xsltproc xxd zlib1g-dev zstd
+
+      - name: Clone fxfall/ZWRT
+        id: meta
+        run: |
+          git clone --depth=1 -b "$ZWRT_BRANCH" "$ZWRT_REPO" zwrt
+          SHA=$(git -C zwrt rev-parse --short HEAD)
+          DATE=$(TZ='Asia/Shanghai' date +'%Y%m%d')
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "tag=zwrt-${DATE}-${SHA}" >> "$GITHUB_OUTPUT"
+
+      # 必须在 git clone 之后恢复缓存，否则非空 zwrt/ 目录会导致 git clone 失败
+      - name: Restore ccache & dl cache
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.enable_ccache }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            zwrt/.ccache
+            zwrt/dl
+          key: zwrt-ccache-${{ hashFiles('configs/**') }}-${{ github.run_id }}-fw
+          restore-keys: |
+            zwrt-ccache-${{ hashFiles('configs/**') }}-${{ github.run_id }}-
+            zwrt-ccache-${{ hashFiles('configs/**') }}-
+            zwrt-ccache-
+
+      - name: Update & install feeds
+        working-directory: zwrt
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Apply .config
+        working-directory: zwrt
+        env:
+          CONFIG_FILE: ${{ inputs.config_file || 'configs/my.config' }}
+          ENABLE_CCACHE: ${{ github.event_name != 'workflow_dispatch' || inputs.enable_ccache }}
+        run: |
+          cp "${GITHUB_WORKSPACE}/${CONFIG_FILE}" .config
+          if [ "${ENABLE_CCACHE}" = "true" ]; then
+            printf '\nCONFIG_DEVEL=y\nCONFIG_CCACHE=y\n' >> .config
+          fi
+          make defconfig
+
+      - name: Download sources
+        working-directory: zwrt
+        run: |
+          set -o pipefail
+          make download -j"$(nproc)"
+          find dl -size -1024c -exec rm -f {} \;
+
+      - name: Build firmware
+        working-directory: zwrt
+        env:
+          ENABLE_CCACHE: ${{ github.event_name != 'workflow_dispatch' || inputs.enable_ccache }}
+        run: |
+          if [ "${ENABLE_CCACHE}" = "true" ]; then
+            CCACHE_DIR="$PWD/.ccache" ccache -z || true
+          fi
+          make -j"$(nproc)" || make -j1 V=s
+          if [ "${ENABLE_CCACHE}" = "true" ]; then
+            echo "===== ccache 命中率统计 ====="
+            CCACHE_DIR="$PWD/.ccache" ccache -s || true
+          fi
+
+      - name: Collect firmware
+        run: |
+          mkdir -p release
+          find "zwrt/bin/targets/${TARGET_SUBPATH}" -maxdepth 1 -type f -exec cp -v {} release/ \;
+          ls -lh release/
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "ZWRT ${{ steps.meta.outputs.tag }}"
+          body: |
+            - Source: `fxfall/ZWRT@${{ env.ZWRT_BRANCH }}` (`${{ steps.meta.outputs.sha }}`)
+            - Config: `${{ inputs.config_file || 'configs/my.config' }}`
+            - 固件文件位于本 Release；全部 package / kmod 由 `packages` job 单独上传。
+          files: release/*
+          fail_on_unmatched_files: false
+
+  # ========== 2. 编译全部 package 与 kmod ==========
+  packages:
+    name: All packages
+    needs: firmware
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.build_all_packages) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: Checkout config repo
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler file flex gawk gettext \
+            gcc-multilib g++-multilib git gperf haveged help2man intltool \
+            lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev \
+            libssl-dev libtool libyaml-dev lld llvm ninja-build p7zip p7zip-full patch \
+            pkgconf python3 python3-pip python3-ply python3-docutils python3-pyelftools \
+            qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo time \
+            uglifyjs upx-ucl unzip wget xmlto xsltproc xxd zlib1g-dev zstd
+
+      - name: Clone fxfall/ZWRT
+        run: |
+          git clone --depth=1 -b "$ZWRT_BRANCH" "$ZWRT_REPO" zwrt
+
+      - name: Restore ccache & dl cache
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.enable_ccache }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            zwrt/.ccache
+            zwrt/dl
+          key: zwrt-ccache-${{ hashFiles('configs/**') }}-${{ github.run_id }}-pkg
+          restore-keys: |
+            zwrt-ccache-${{ hashFiles('configs/**') }}-${{ github.run_id }}-
+            zwrt-ccache-${{ hashFiles('configs/**') }}-
+            zwrt-ccache-
+
+      - name: Update & install feeds
+        working-directory: zwrt
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Apply .config (all packages)
+        working-directory: zwrt
+        env:
+          CONFIG_FILE: ${{ inputs.config_file || 'configs/my.config' }}
+        run: |
+          cp "${GITHUB_WORKSPACE}/${CONFIG_FILE}" .config
+          printf '\nCONFIG_DEVEL=y\nCONFIG_CCACHE=y\nCONFIG_ALL=y\nCONFIG_ALL_KMODS=y\n' >> .config
+          make defconfig
+
+      - name: Download sources
+        working-directory: zwrt
+        run: |
+          set -o pipefail
+          make download -j"$(nproc)"
+          find dl -size -1024c -exec rm -f {} \;
+
+      - name: Build all packages
+        working-directory: zwrt
+        run: |
+          make -j"$(nproc)" || make -j1 V=s
+
+      - name: Pack packages
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          pack() {
+            local src="$1" name="$2"
+            tar -C "$src" -cf - . | zstd -T0 -9 -o "release/${name}.tar.zst"
+            local size
+            size=$(stat -c%s "release/${name}.tar.zst")
+            # GitHub Release 单个文件上限 2 GB，超过则切分
+            if [ "$size" -gt 1900000000 ]; then
+              split -b 1800M "release/${name}.tar.zst" "release/${name}.tar.zst.part-"
+              rm -f "release/${name}.tar.zst"
+            fi
+          }
+          [ -d "zwrt/bin/targets/${TARGET_SUBPATH}/packages" ] && pack "zwrt/bin/targets/${TARGET_SUBPATH}/packages" "zwrt-kmods-packages"
+          [ -d "zwrt/bin/packages" ] && pack "zwrt/bin/packages" "zwrt-all-packages"
+          ls -lh release/
+
+      - name: Upload packages to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.firmware.outputs.tag }}
+          name: "ZWRT ${{ needs.firmware.outputs.tag }}"
+          body: |
+            - Source: `fxfall/ZWRT@${{ env.ZWRT_BRANCH }}` (`${{ needs.firmware.outputs.sha }}`)
+            - Config: `${{ inputs.config_file || 'configs/my.config' }}`
+            - `zwrt-kmods-packages.tar.zst`：目标平台 kmod 与索引（可直接做本地 kmod 源）
+            - `zwrt-all-packages.tar.zst`：本次编译的全部 apk 包
+          files: release/*
+          fail_on_unmatched_files: false
