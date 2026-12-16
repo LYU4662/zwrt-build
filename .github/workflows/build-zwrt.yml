@@ -8,9 +8,9 @@ on:
         required: true
         default: "configs/my.config"
       build_all_packages:
-        description: "同时编译全部 package 与 kmod（CONFIG_ALL + CONFIG_ALL_KMODS）"
+        description: "额外编译 feeds 内全部 apk 包（CONFIG_ALL，耗时极长；默认只编全部 kmod）"
         type: boolean
-        default: true
+        default: false
       enable_ccache:
         description: "启用 ccache + dl 缓存加速"
         type: boolean
@@ -100,6 +100,16 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
+      - name: Patch rust host build
+        working-directory: zwrt
+        run: |
+          RUST_MK=feeds/packages/lang/rust/Makefile
+          if [ -f "$RUST_MK" ]; then
+            # rust 官方 CI LLVM 预编译包已 404，改为本地编译 LLVM
+            sed -i 's/--set=llvm.download-ci-llvm=true/--set=llvm.download-ci-llvm=false/' "$RUST_MK"
+            grep -n "download-ci-llvm" "$RUST_MK"
+          fi
+
       - name: Apply .config
         working-directory: zwrt
         env:
@@ -162,7 +172,7 @@ jobs:
   packages:
     name: All packages
     needs: firmware
-    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.build_all_packages) }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
@@ -216,13 +226,29 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
+      - name: Patch rust host build
+        working-directory: zwrt
+        run: |
+          RUST_MK=feeds/packages/lang/rust/Makefile
+          if [ -f "$RUST_MK" ]; then
+            # rust 官方 CI LLVM 预编译包已 404，改为本地编译 LLVM
+            sed -i 's/--set=llvm.download-ci-llvm=true/--set=llvm.download-ci-llvm=false/' "$RUST_MK"
+            grep -n "download-ci-llvm" "$RUST_MK"
+          fi
+
       - name: Apply .config (all packages)
         working-directory: zwrt
         env:
           CONFIG_FILE: ${{ inputs.config_file || 'configs/my.config' }}
+          ALL_PACKAGES: ${{ inputs.build_all_packages || false }}
         run: |
           cp "${GITHUB_WORKSPACE}/${CONFIG_FILE}" .config
-          printf '\nCONFIG_DEVEL=y\nCONFIG_CCACHE=y\nCONFIG_ALL=y\nCONFIG_ALL_KMODS=y\n' >> .config
+          # 固件 job 已经编过 rustdesk-server，这里跳过，避免重复构建 Rust 工具链
+          sed -i '/rustdesk/d' .config
+          printf '\nCONFIG_DEVEL=y\nCONFIG_CCACHE=y\nCONFIG_ALL_KMODS=y\n' >> .config
+          if [ "${ALL_PACKAGES}" = "true" ]; then
+            printf 'CONFIG_ALL=y\n' >> .config
+          fi
           make defconfig
 
       - name: Download sources
