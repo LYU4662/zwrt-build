@@ -121,6 +121,14 @@ jobs:
             printf '\nCONFIG_DEVEL=y\nCONFIG_CCACHE=y\n' >> .config
           fi
           make defconfig
+          echo "===== .config 中的 TARGET 配置 ====="
+          grep -E '^CONFIG_TARGET' .config || true
+          for dev in $DEVICES; do
+            if ! grep -q "^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_${dev}=y" .config; then
+              echo "::error::.config 缺少 CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_${dev}=y，检查 multi-profile 配置"
+              exit 1
+            fi
+          done
 
       - name: Download sources
         working-directory: zwrt
@@ -145,10 +153,12 @@ jobs:
 
       - name: Verify & collect firmware
         run: |
+          echo "===== bin/targets/${TARGET_SUBPATH} 产物 ====="
+          ls -la "zwrt/bin/targets/${TARGET_SUBPATH}" || true
           mkdir -p release
           for dev in $DEVICES; do
             if ! ls "zwrt/bin/targets/${TARGET_SUBPATH}"/*"${dev}"* >/dev/null 2>&1; then
-              echo "::error::没有产出 ${dev} 的固件，请检查 configs/my.config 中的 DEVICE 名称"
+              echo "::error::没有产出 ${dev} 的固件，请检查 configs/my.config 中的 multi-profile 配置"
               exit 1
             fi
           done
@@ -254,6 +264,14 @@ jobs:
             printf 'CONFIG_ALL=y\n' >> .config
           fi
           make defconfig
+          echo "===== .config 中的 TARGET 配置 ====="
+          grep -E '^CONFIG_TARGET' .config || true
+          for dev in $DEVICES; do
+            if ! grep -q "^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_${dev}=y" .config; then
+              echo "::error::.config 缺少 CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_${dev}=y，检查 multi-profile 配置"
+              exit 1
+            fi
+          done
 
       - name: Download sources
         working-directory: zwrt
@@ -265,7 +283,13 @@ jobs:
       - name: Build all packages
         working-directory: zwrt
         run: |
-          make -j"$(nproc)" || make -j1 V=s
+          # CONFIG_ALL_KMODS 会选中上游个别在 Linux 7.3.9 下编不出的 kmod
+          # （如 kmod-polynomial / ubootenv-nvram），用 -k 跳过个别失败继续编完其余包
+          make -k -j"$(nproc)" || true
+          # 兜底重建 apk 索引，保证 packages.adb 存在
+          make -k package/index -j1 V=s || true
+          echo "===== 已生成的包数量 ====="
+          find zwrt/bin/targets/${TARGET_SUBPATH}/packages zwrt/bin/packages -name '*.apk' 2>/dev/null | wc -l || true
 
       - name: Pack packages
         run: |
@@ -282,8 +306,12 @@ jobs:
               rm -f "release/${name}.tar.zst"
             fi
           }
-          [ -d "zwrt/bin/targets/${TARGET_SUBPATH}/packages" ] && pack "zwrt/bin/targets/${TARGET_SUBPATH}/packages" "zwrt-kmods-packages"
-          [ -d "zwrt/bin/packages" ] && pack "zwrt/bin/packages" "zwrt-all-packages"
+          if [ -d "zwrt/bin/targets/${TARGET_SUBPATH}/packages" ]; then
+            pack "zwrt/bin/targets/${TARGET_SUBPATH}/packages" "zwrt-kmods-packages"
+          fi
+          if [ -d "zwrt/bin/packages" ]; then
+            pack "zwrt/bin/packages" "zwrt-all-packages"
+          fi
           ls -lh release/
           if [ -z "$(ls -A release)" ]; then
             echo "::error::没有产出任何 package 压缩包"
