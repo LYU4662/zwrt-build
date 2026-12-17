@@ -198,7 +198,8 @@ jobs:
         run: |
           set -o pipefail
           make download -j"$(nproc)"
-          find dl -size -1024c -exec rm -f {} \;
+          # 注意：不要清理 dl 下的小文件，dl 缓存里包含 dl/go-mod-cache（Go 模块缓存），
+          # 里面大量源码文件小于 1KB，删除会导致 xray-core 等 Go 包报 build constraints/no required module
 
       - name: Build firmware
         working-directory: zwrt
@@ -208,7 +209,7 @@ jobs:
           if [ "${ENABLE_CCACHE}" = "true" ]; then
             CCACHE_DIR="$PWD/.ccache" ccache -z || true
           fi
-          make -j"$(nproc)" || make -j1 V=s
+          make -j"$(nproc)"
           if [ "${ENABLE_CCACHE}" = "true" ]; then
             echo "===== ccache 命中率统计 ====="
             CCACHE_DIR="$PWD/.ccache" ccache -s || true

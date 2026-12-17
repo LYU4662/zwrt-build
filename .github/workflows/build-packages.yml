@@ -206,7 +206,8 @@ jobs:
         run: |
           set -o pipefail
           make download -j"$(nproc)"
-          find dl -size -1024c -exec rm -f {} \;
+          # 注意：不要清理 dl 下的小文件，dl 缓存里包含 dl/go-mod-cache（Go 模块缓存），
+          # 里面大量源码文件小于 1KB，删除会导致 xray-core 等 Go 包报 build constraints/no required module
 
       - name: Build all packages
         working-directory: zwrt
