@@ -9,10 +9,14 @@ on:
         description: "配置文件路径"
         required: true
         default: "configs/my.config"
-      build_all_packages:
-        description: "额外编译 feeds 内全部 apk 包（CONFIG_ALL；关闭则只编全部 kmod）"
+      all_kmods:
+        description: "第7点：编译全部 kmod 为独立 apk（CONFIG_ALL_KMODS，不打入固件）并把 kmod 软件源发布到 GitHub Pages"
         type: boolean
         default: true
+      build_all_packages:
+        description: "同时编译 feeds 内全部 apk 包（CONFIG_ALL，耗时很长；关闭则只编全部 kmod + 自建 kmod 源）"
+        type: boolean
+        default: false
       release_tag:
         description: "目标 Release tag（留空则按 ZWRT 最新 commit 自动计算）"
         required: false
@@ -182,12 +186,18 @@ jobs:
         env:
           CONFIG_FILE: ${{ inputs.config_file || 'configs/my.config' }}
           ALL_PACKAGES: ${{ inputs.build_all_packages || false }}
+          ALL_KMODS: ${{ inputs.all_kmods }}
         run: |
           cp "${GITHUB_WORKSPACE}/${CONFIG_FILE}" .config
           # 只编 kmod 模式时跳过 rustdesk，避免为它单独构建 Rust 工具链
           sed -i '/rustdesk/d' .config
           # AUTOREMOVE：每个包编译完成后自动清理其 build_dir，避免全量编译撑爆磁盘（之前失败原因：No space left on device）
-          printf '\nCONFIG_DEVEL=y\nCONFIG_CCACHE=y\nCONFIG_AUTOREMOVE=y\nCONFIG_ALL_KMODS=y\n' >> .config
+          printf '\nCONFIG_DEVEL=y\nCONFIG_CCACHE=y\nCONFIG_AUTOREMOVE=y\n' >> .config
+          # 第7点：CONFIG_ALL_KMODS=y 会把所有内核模块编译为独立 apk（m），不打入固件镜像，
+          # 与当次构建的固件共享同一签名密钥与 vermagic，用于自建 kmod 软件源（发布到 GitHub Pages）
+          if [ "${ALL_KMODS}" != "false" ]; then
+            printf 'CONFIG_ALL_KMODS=y\n' >> .config
+          fi
           if [ "${ALL_PACKAGES}" = "true" ]; then
             printf 'CONFIG_ALL=y\n' >> .config
           fi
@@ -200,6 +210,15 @@ jobs:
               exit 1
             fi
           done
+          # 指定包含的插件必须保留（CONFIG_ALL_KMODS 模式下 kmod 会变成 =m，故允许 y/m）
+          for sym in luci-app-zte-iptv luci-app-prism luci-app-flowproxy dae mcfast luci-app-ksmbd luci-app-cifs-mount ntfs-3g zram-swap kmod-usb-net-rtl8152 kmod-usb-net-rndis kmod-usb-net-cdc-ncm uqmi umbim luci-app-upnp luci-app-wol luci-app-fwupdate; do
+            if ! grep -Eq "^CONFIG_PACKAGE_${sym}=[ym]$" .config; then
+              echo "::error::.config 缺少 CONFIG_PACKAGE_${sym}=y/m"
+              exit 1
+            fi
+          done
+          echo "===== 指定插件配置 ====="
+          grep -E '^CONFIG_PACKAGE_(luci-app-zte-iptv|luci-app-prism|luci-app-flowproxy|dae|mcfast|luci-app-ksmbd|luci-app-cifs-mount|ntfs-3g|zram-swap|kmod-usb-net-rtl8152|kmod-usb-net-rndis|kmod-usb-net-cdc-ncm|uqmi|umbim|luci-app-upnp|luci-app-wol|luci-app-fwupdate)=' .config || true
 
       - name: Download sources
         working-directory: zwrt
@@ -224,32 +243,90 @@ jobs:
           echo "===== 已生成的包数量 ====="
           find bin/targets/${TARGET_SUBPATH}/packages bin/packages -name '*.apk' 2>/dev/null | wc -l || true
 
-      - name: Pack packages
+      - name: Pack kmods repo & packages
+        env:
+          ALL_KMODS: ${{ inputs.all_kmods }}
         run: |
           set -euo pipefail
-          mkdir -p release
-          pack() {
-            local src="$1" name="$2"
-            tar -C "$src" -cf - . | zstd -T0 -9 -o "release/${name}.tar.zst"
+          rm -rf kmods-site release
+          mkdir -p release kmods-site/packages
+          split_if_large() {
+            local file="$1"
             local size
-            size=$(stat -c%s "release/${name}.tar.zst")
+            size=$(stat -c%s "$file")
             # GitHub Release 单个文件上限 2 GB，超过则切分
             if [ "$size" -gt 1900000000 ]; then
-              split -b 1800M "release/${name}.tar.zst" "release/${name}.tar.zst.part-"
-              rm -f "release/${name}.tar.zst"
+              split -b 1800M "$file" "${file}.part-"
+              rm -f "$file"
             fi
           }
-          if [ -d "zwrt/bin/targets/${TARGET_SUBPATH}/packages" ]; then
-            pack "zwrt/bin/targets/${TARGET_SUBPATH}/packages" "zwrt-kmods-packages"
+          if [ "${ALL_KMODS}" != "false" ]; then
+            KDIR="zwrt/bin/targets/${TARGET_SUBPATH}/packages"
+            if [ ! -d "$KDIR" ]; then
+              echo "::error::缺少 $KDIR（CONFIG_ALL_KMODS 未生效或编译失败）"
+              exit 1
+            fi
+            cp -a "$KDIR/." kmods-site/packages/
+            if [ ! -f kmods-site/packages/packages.adb ]; then
+              echo "::warning::kmods 目录缺少 packages.adb，尝试重新生成索引"
+              ( cd zwrt && make package/index -j1 ) || true
+              cp -a "$KDIR/." kmods-site/packages/
+            fi
+            if [ ! -f kmods-site/packages/packages.adb ]; then
+              echo "::error::缺少 packages.adb 索引"
+              exit 1
+            fi
+            echo "===== kmod 软件源内容 ====="
+            echo "packages.adb: $(ls -lh kmods-site/packages/packages.adb | awk '{print $5}')"
+            echo "kmod apk 数量: $(find kmods-site/packages -maxdepth 1 -name '*.apk' | wc -l)"
+            # 第7点：tar 内为 packages/ 目录（含 packages.adb 索引与全部 kmod-*.apk），解压即可作为 apk 软件源
+            tar -C kmods-site -cf - packages | zstd -T0 -9 -o release/zwrt-kmods-packages.tar.zst
+            split_if_large release/zwrt-kmods-packages.tar.zst
           fi
           if [ -d "zwrt/bin/packages" ]; then
-            pack "zwrt/bin/packages" "zwrt-all-packages"
+            tar -C zwrt/bin/packages -cf - . | zstd -T0 -9 -o release/zwrt-all-packages.tar.zst
+            split_if_large release/zwrt-all-packages.tar.zst
           fi
           ls -lh release/
           if [ -z "$(ls -A release)" ]; then
             echo "::error::没有产出任何 package 压缩包"
             exit 1
           fi
+
+      - name: Publish kmods repo to GitHub Pages
+        if: ${{ inputs.all_kmods != false }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          SHA: ${{ steps.meta.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if [ ! -f kmods-site/packages/packages.adb ]; then
+            echo "::error::kmods-site/packages/packages.adb 不存在"
+            exit 1
+          fi
+          cd kmods-site
+          REPO_SLUG="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]').github.io/${GITHUB_REPOSITORY#*/}"
+          cat > index.html <<EOF
+          <!doctype html>
+          <html><head><meta charset="utf-8"><title>ZWRT kmods APK repo</title></head>
+          <body>
+          <h1>ZWRT kmods APK repository</h1>
+          <p>Source: <code>fxfall/ZWRT@${SHA}</code> · Release: <code>${TAG}</code></p>
+          <p>apk 索引：<a href="packages/packages.adb">packages/packages.adb</a></p>
+          <p>路由器上执行：</p>
+          <pre>echo "https://${REPO_SLUG}/packages/packages.adb" >> /etc/apk/repositories.d/customfeeds.list
+          apk update
+          apk add &lt;包名&gt;</pre>
+          </body></html>
+          EOF
+          git init -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "kmods repo: ${TAG}"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:gh-pages
+          echo "已发布到 GitHub Pages: https://${REPO_SLUG}/packages/packages.adb"
 
       - name: Upload packages to Release
         uses: softprops/action-gh-release@v2
@@ -261,8 +338,10 @@ jobs:
             - Source: `fxfall/ZWRT@${{ env.ZWRT_BRANCH }}` (`${{ steps.meta.outputs.sha }}`)
             - Config: `${{ inputs.config_file || 'configs/my.config' }}`
             - 机型：`star_sg350h` / `zte_f7005mv3` / `skyworth_sk-d849n-cu`，固件由 `Build ZWRT Firmware` 工作流上传到同一 Release（tag 一致时）
-            - 插件：lumen / rustdesk-server / zerotier / wireguard / luci-app-ssr-plus (Xray + Shadowsocks Rust + ShadowsocksR Libev) / zmesh (prplmesh + prplmesh-helper + wpad-mbedtls)
-            - `zwrt-kmods-packages.tar.zst`：目标平台 kmod 与索引（可直接做本地 kmod 源）
+            - 插件：lumen / rustdesk-server / zerotier / wireguard / luci-app-ssr-plus (Xray + Shadowsocks Rust + ShadowsocksR Libev) / zmesh (prplmesh + prplmesh-helper + wpad-mbedtls) / zte-iptv / prism / flowproxy / dae / mcfast / ksmbd / cifs-mount / ntfs-3g / zram-swap / usb-net / uqmi / umbim / upnp / wol / fwupdate
+            - **kmod 软件源（GitHub Pages）**：`https://lyu4662.github.io/zwrt-build/packages/packages.adb`
+              - 路由器上：`echo "https://lyu4662.github.io/zwrt-build/packages/packages.adb" >> /etc/apk/repositories.d/customfeeds.list && apk update && apk add <包名>`
+            - `zwrt-kmods-packages.tar.zst`：解压后为 `packages/` 目录（含 `packages.adb` 索引与全部 `kmod-*.apk`，与固件共享同一签名密钥与 vermagic），可自行放到任意 HTTP 文件服务或 GitHub Pages
             - `zwrt-all-packages.tar.zst`：本次编译的全部 apk 包，解压后 `apk add ./<包名>.apk` 手动安装
           files: release/*
           fail_on_unmatched_files: false

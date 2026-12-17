@@ -183,7 +183,7 @@ jobs:
             fi
           done
           # 关键插件必须保留在最终 .config 中（feed 引入失败会在这里提前报错）
-          for sym in luci-app-lumen rustdesk-server luci-app-rustdesk-server zerotier luci-app-zerotier wireguard-tools luci-app-ssr-plus prplmesh prplmesh-helper wpad-mbedtls; do
+          for sym in luci-app-lumen rustdesk-server luci-app-rustdesk-server zerotier luci-app-zerotier wireguard-tools luci-app-ssr-plus prplmesh prplmesh-helper wpad-mbedtls luci-app-zte-iptv luci-app-prism luci-app-flowproxy dae mcfast luci-app-ksmbd luci-app-cifs-mount ntfs-3g zram-swap kmod-usb-net-rtl8152 kmod-usb-net-rndis kmod-usb-net-cdc-ncm uqmi umbim luci-app-upnp luci-app-wol luci-app-fwupdate; do
             if ! grep -q "^CONFIG_PACKAGE_${sym}=y" .config; then
               echo "::error::.config 缺少 CONFIG_PACKAGE_${sym}=y（检查 feeds 是否安装成功）"
               exit 1
@@ -239,7 +239,8 @@ jobs:
             - Source: `fxfall/ZWRT@${{ env.ZWRT_BRANCH }}` (`${{ steps.meta.outputs.sha }}`)
             - Config: `${{ inputs.config_file || 'configs/my.config' }}`
             - 机型：`star_sg350h` / `zte_f7005mv3` / `skyworth_sk-d849n-cu`，按文件名中的机型选择对应固件
-            - 插件：lumen / rustdesk-server / zerotier / wireguard / luci-app-ssr-plus (Xray + Shadowsocks Rust + ShadowsocksR Libev) / zmesh (prplmesh + prplmesh-helper + wpad-mbedtls)
+            - 插件：lumen / rustdesk-server / zerotier / wireguard / luci-app-ssr-plus (Xray + Shadowsocks Rust + ShadowsocksR Libev) / zmesh (prplmesh + prplmesh-helper + wpad-mbedtls) / zte-iptv / prism / flowproxy / dae / mcfast / ksmbd / cifs-mount / ntfs-3g / zram-swap / usb-net / uqmi / umbim / upnp / wol / fwupdate
+            - 自建 kmod 软件源（由 `Build ZWRT Packages` 工作流发布到 GitHub Pages）：`https://lyu4662.github.io/zwrt-build/packages/packages.adb`
             - 全部 package / kmod 压缩包由 `Build ZWRT Packages` 工作流上传到同一 Release（tag 一致时）
           files: release/*
           fail_on_unmatched_files: false
