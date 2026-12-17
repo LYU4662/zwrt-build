@@ -211,12 +211,23 @@ jobs:
             fi
           done
           # 指定包含的插件必须保留（CONFIG_ALL_KMODS 模式下 kmod 会变成 =m，故允许 y/m）
+          missing=""
           for sym in luci-app-zte-iptv luci-app-prism luci-app-flowproxy dae mcfast luci-app-ksmbd luci-app-cifs-mount ntfs-3g zram-swap kmod-usb-net-rtl8152 kmod-usb-net-rndis kmod-usb-net-cdc-ncm uqmi umbim luci-app-upnp luci-app-wol luci-app-fwupdate; do
             if ! grep -Eq "^CONFIG_PACKAGE_${sym}=[ym]$" .config; then
-              echo "::error::.config 缺少 CONFIG_PACKAGE_${sym}=y/m"
-              exit 1
+              missing="${missing} ${sym}"
             fi
           done
+          if [ -n "${missing}" ]; then
+            echo "===== 调试：BPF / 关键包 .config 状态 ====="
+            grep -nE '^(# )?CONFIG_(HAS_BPF_TOOLCHAIN|NEED_BPF_TOOLCHAIN|BPF_TOOLCHAIN|USE_LLVM|KERNEL_DEBUG_INFO_BTF|KERNEL_XDP_SOCKETS)|CONFIG_PACKAGE_(dae|mcfast|luci-app-prism|kmod-xdp-sockets-diag|kmod-sched-bpf|kmod-nft-tproxy|kmod-nft-socket)' .config | head -60 || true
+            echo "===== 调试：tmp/.config-package.in 中 PACKAGE_dae / PACKAGE_mcfast ====="
+            grep -n -A16 -E '^(menu)?config PACKAGE_(dae|mcfast)$' tmp/.config-package.in 2>/dev/null | head -80 || true
+            echo "===== 调试：tmp/.packageinfo 中 dae / mcfast 元数据 ====="
+            grep -n -A8 -E '^Package: (dae|mcfast)$' tmp/.packageinfo 2>/dev/null | head -40 || true
+            ls tmp/ 2>/dev/null | head -10 || true
+            echo "::error::.config 缺少以下插件配置：${missing}（检查 feeds/依赖是否满足）"
+            exit 1
+          fi
           echo "===== 指定插件配置 ====="
           grep -E '^CONFIG_PACKAGE_(luci-app-zte-iptv|luci-app-prism|luci-app-flowproxy|dae|mcfast|luci-app-ksmbd|luci-app-cifs-mount|ntfs-3g|zram-swap|kmod-usb-net-rtl8152|kmod-usb-net-rndis|kmod-usb-net-cdc-ncm|uqmi|umbim|luci-app-upnp|luci-app-wol|luci-app-fwupdate)=' .config || true
 
