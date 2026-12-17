@@ -124,15 +124,54 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      - name: Patch rust host build
+      - name: Patch rust host build (use official prebuilt binaries)
         working-directory: zwrt
         run: |
           RUST_MK=feeds/packages/lang/rust/Makefile
-          if [ -f "$RUST_MK" ]; then
-            # rust 官方 CI LLVM 预编译包已 404，改为本地编译 LLVM
-            sed -i 's/--set=llvm.download-ci-llvm=true/--set=llvm.download-ci-llvm=false/' "$RUST_MK"
-            grep -n "download-ci-llvm" "$RUST_MK"
-          fi
+          # rust 1.96.0 的官方 CI LLVM 产物已 404；源码内编译 LLVM 约需 2.5 小时且 ccache 无法缓存。
+          # 改为直接安装 static.rust-lang.org 官方预编译组件（与 x.py dist + install.sh 布局一致），
+          # 只需下载安装约 200MB，可将每次编译节省约 2.5 小时（不再每次从源码编译 LLVM/Rust）。
+          python3 - "$RUST_MK" <<'PY'
+          import re, sys
+          p = sys.argv[1]
+          s = open(p, encoding='utf-8').read()
+          s = re.sub(r'define Host/Configure\n.*?\nendef\n', '', s, flags=re.S)
+          s = re.sub(r'define Host/Compile\n.*?\nendef\n', '', s, flags=re.S)
+          s = re.sub(r'define Host/Install\n.*?\nendef\n', '', s, flags=re.S)
+          block = (
+              "define Host/Configure\n"
+              "\ttrue\n"
+              "endef\n\n"
+              "define Host/Compile\n"
+              "\ttrue\n"
+              "endef\n\n"
+              "define Host/Install\n"
+              "\tmkdir -p $$(STAGING_DIR)/host\n"
+              "\trm -rf $$(HOST_BUILD_DIR)/prebuilt\n"
+              "\tmkdir -p $$(HOST_BUILD_DIR)/prebuilt\n"
+              "\tcd $$(HOST_BUILD_DIR)/prebuilt && \\\n"
+              "\tfor u in \\\n"
+              "\t\thttps://static.rust-lang.org/dist/rustc-$$(PKG_VERSION)-x86_64-unknown-linux-gnu.tar.xz \\\n"
+              "\t\thttps://static.rust-lang.org/dist/cargo-$$(PKG_VERSION)-x86_64-unknown-linux-gnu.tar.xz \\\n"
+              "\t\thttps://static.rust-lang.org/dist/rust-std-$$(PKG_VERSION)-x86_64-unknown-linux-gnu.tar.xz \\\n"
+              "\t\thttps://static.rust-lang.org/dist/rust-std-$$(PKG_VERSION)-aarch64-unknown-linux-musl.tar.xz \\\n"
+              "\t\thttps://static.rust-lang.org/dist/llvm-tools-$$(PKG_VERSION)-x86_64-unknown-linux-gnu.tar.xz \\\n"
+              "\t\thttps://static.rust-lang.org/dist/rust-src-$$(PKG_VERSION).tar.xz ; do \\\n"
+              "\t\tf=$$(basename $$u); \\\n"
+              "\t\t[ -f \"$$f\" ] || curl -fL --retry 3 --retry-delay 2 -o \"$$f\" \"$$u\" || exit 1; \\\n"
+              "\t\ttar -xf \"$$f\" || exit 1; \\\n"
+              "\t\td=$${f%.tar.xz}; \\\n"
+              "\t\t( cd \"$$d\" && bash ./install.sh --prefix=$$(STAGING_DIR)/host --disable-ldconfig ) || exit 1; \\\n"
+              "\tdone\n"
+              "endef\n\n"
+          )
+          assert 'define Host/Uninstall' in s
+          s = s.replace('define Host/Uninstall', block + 'define Host/Uninstall', 1)
+          open(p, 'w', encoding='utf-8').write(s)
+          print('patched', p)
+          PY
+          sed -n '/define Host\/Configure/,/define Host\/Uninstall/p' "$RUST_MK"
+          ! grep -q 'download-ci-llvm=true' "$RUST_MK"
 
       - name: Apply .config (all packages)
         working-directory: zwrt
