@@ -1,0 +1,88 @@
+name: Auto Build on ZWRT Update
+
+# 每 30 分钟检查 fxfall/ZWRT 的 next 分支是否更新；有更新则自动并行调用
+# 「Build ZWRT Firmware」与「Build ZWRT Packages」两个可复用工作流，
+# 并把同一个 commit SHA 传入两者，保证固件与 kmods 软件源版本一致。
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+# 同一时间只跑一个自动构建流水线；上一次没结束时不重复触发
+concurrency:
+  group: auto-build-zwrt
+  cancel-in-progress: false
+
+env:
+  ZWRT_REPO: https://github.com/fxfall/ZWRT.git
+  ZWRT_BRANCH: next
+
+jobs:
+  check:
+    name: Check upstream ZWRT
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.check.outputs.changed }}
+      sha: ${{ steps.check.outputs.sha }}
+    steps:
+      - name: Checkout config repo
+        uses: actions/checkout@v4
+
+      - name: Compare upstream next HEAD with last built
+        id: check
+        run: |
+          set -euo pipefail
+          SHA=$(git ls-remote "$ZWRT_REPO" "refs/heads/${ZWRT_BRANCH}" | awk '{print $1}')
+          LAST=$(cat .zwrt-last-sha 2>/dev/null | tr -d '[:space:]' || true)
+          echo "upstream=${SHA}"
+          echo "last_built=${LAST}"
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+          if [ -n "$SHA" ] && [ "$SHA" != "$LAST" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "上游有更新，将触发固件 + packages 构建"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "上游无更新，跳过"
+          fi
+
+      - name: Record built commit
+        if: steps.check.outputs.changed == 'true'
+        env:
+          NEW_SHA: ${{ steps.check.outputs.sha }}
+        run: |
+          set -euo pipefail
+          echo "$NEW_SHA" > .zwrt-last-sha
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .zwrt-last-sha
+          git commit -m "chore: 记录已触发构建的 ZWRT commit ${NEW_SHA:0:7}" || true
+          git pull --rebase origin "${GITHUB_REF_NAME}" || true
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+
+  firmware:
+    name: Firmware
+    needs: check
+    if: needs.check.outputs.changed == 'true'
+    uses: ./.github/workflows/build-firmware.yml
+    secrets: inherit
+    with:
+      config_file: configs/my.config
+      enable_ccache: true
+      zwrt_ref: ${{ needs.check.outputs.sha }}
+
+  packages:
+    name: All kmods (Pages)
+    needs: check
+    if: needs.check.outputs.changed == 'true'
+    uses: ./.github/workflows/build-packages.yml
+    secrets: inherit
+    with:
+      config_file: configs/my.config
+      all_kmods: true
+      build_all_packages: false
+      enable_ccache: true
+      zwrt_ref: ${{ needs.check.outputs.sha }}

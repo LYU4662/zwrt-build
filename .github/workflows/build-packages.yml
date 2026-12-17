@@ -25,6 +25,42 @@ on:
         description: "启用 ccache + dl 缓存加速"
         type: boolean
         default: true
+      zwrt_ref:
+        description: "指定 ZWRT commit SHA（留空则同步 next 最新；auto-build 会传入固定的 SHA 以保证固件与 kmods 源同版本）"
+        required: false
+        default: ""
+  workflow_call:
+    inputs:
+      config_file:
+        description: "配置文件路径"
+        type: string
+        required: false
+        default: "configs/my.config"
+      all_kmods:
+        description: "编译全部 kmod 为独立 apk（CONFIG_ALL_KMODS）并发布 kmod 源到 GitHub Pages"
+        type: boolean
+        required: false
+        default: true
+      build_all_packages:
+        description: "同时编译 feeds 内全部 apk 包（CONFIG_ALL）"
+        type: boolean
+        required: false
+        default: false
+      release_tag:
+        description: "目标 Release tag（留空自动计算）"
+        type: string
+        required: false
+        default: ""
+      enable_ccache:
+        description: "启用 ccache + dl 缓存加速"
+        type: boolean
+        required: false
+        default: true
+      zwrt_ref:
+        description: "指定 ZWRT commit SHA（留空则同步 next 最新）"
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -89,9 +125,15 @@ jobs:
         id: meta
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
+          ZWRT_REF: ${{ inputs.zwrt_ref }}
         run: |
           git clone --depth=1 -b "$ZWRT_BRANCH" "$ZWRT_REPO" zwrt
-          git -C zwrt fetch --depth=1 origin "$ZWRT_BRANCH"
+          if [ -n "${ZWRT_REF}" ]; then
+            echo "使用指定的 ZWRT commit: ${ZWRT_REF}"
+            git -C zwrt fetch --depth=1 origin "${ZWRT_REF}"
+          else
+            git -C zwrt fetch --depth=1 origin "$ZWRT_BRANCH"
+          fi
           git -C zwrt reset --hard FETCH_HEAD
           echo "===== ZWRT HEAD ====="
           git -C zwrt log -1 --format='%h %ad %s' --date=iso
