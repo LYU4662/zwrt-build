@@ -55,7 +55,11 @@ jobs:
 
       - name: Free disk space
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost \
+            /opt/hostedtoolcache /usr/local/.ghcup /usr/share/swift /usr/local/share/chromium \
+            /usr/local/share/powershell /opt/microsoft /usr/share/miniconda /usr/lib/mono || true
+          sudo apt-get clean
+          sudo rm -rf /var/lib/apt/lists/* || true
           df -h
 
       - name: Install build dependencies
@@ -182,7 +186,8 @@ jobs:
           cp "${GITHUB_WORKSPACE}/${CONFIG_FILE}" .config
           # 只编 kmod 模式时跳过 rustdesk，避免为它单独构建 Rust 工具链
           sed -i '/rustdesk/d' .config
-          printf '\nCONFIG_DEVEL=y\nCONFIG_CCACHE=y\nCONFIG_ALL_KMODS=y\n' >> .config
+          # AUTOREMOVE：每个包编译完成后自动清理其 build_dir，避免全量编译撑爆磁盘（之前失败原因：No space left on device）
+          printf '\nCONFIG_DEVEL=y\nCONFIG_CCACHE=y\nCONFIG_AUTOREMOVE=y\nCONFIG_ALL_KMODS=y\n' >> .config
           if [ "${ALL_PACKAGES}" = "true" ]; then
             printf 'CONFIG_ALL=y\n' >> .config
           fi
@@ -206,13 +211,17 @@ jobs:
       - name: Build all packages
         working-directory: zwrt
         run: |
+          echo "===== 编译前磁盘空间 ====="
+          df -h /
           # CONFIG_ALL_KMODS 会选中上游个别在 Linux 7.3.9 下编不出的 kmod
           # （如 kmod-polynomial / ubootenv-nvram），用 -k 跳过个别失败继续编完其余包
           make -k -j"$(nproc)" || true
           # 兜底重建 apk 索引，保证 packages.adb 存在
           make -k package/index -j1 V=s || true
+          echo "===== 编译后磁盘空间 ====="
+          df -h /
           echo "===== 已生成的包数量 ====="
-          find zwrt/bin/targets/${TARGET_SUBPATH}/packages zwrt/bin/packages -name '*.apk' 2>/dev/null | wc -l || true
+          find bin/targets/${TARGET_SUBPATH}/packages bin/packages -name '*.apk' 2>/dev/null | wc -l || true
 
       - name: Pack packages
         run: |

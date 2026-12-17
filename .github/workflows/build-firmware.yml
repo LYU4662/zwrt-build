@@ -47,7 +47,11 @@ jobs:
 
       - name: Free disk space
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost \
+            /opt/hostedtoolcache /usr/local/.ghcup /usr/share/swift /usr/local/share/chromium \
+            /usr/local/share/powershell /opt/microsoft /usr/share/miniconda /usr/lib/mono || true
+          sudo apt-get clean
+          sudo rm -rf /var/lib/apt/lists/* || true
           df -h
 
       - name: Install build dependencies
