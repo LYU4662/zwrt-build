@@ -1,0 +1,219 @@
+name: Build ZWRT Packages
+
+# 只编译全部 package / kmod 并打包发布，可与 build-firmware.yml 并行运行。
+# 默认会按 ZWRT 最新 commit 计算出与固件工作流相同的 Release tag，产物追加到同一个 Release。
+on:
+  workflow_dispatch:
+    inputs:
+      config_file:
+        description: "配置文件路径"
+        required: true
+        default: "configs/my.config"
+      build_all_packages:
+        description: "额外编译 feeds 内全部 apk 包（CONFIG_ALL；关闭则只编全部 kmod）"
+        type: boolean
+        default: true
+      release_tag:
+        description: "目标 Release tag（留空则按 ZWRT 最新 commit 自动计算）"
+        required: false
+        default: ""
+      enable_ccache:
+        description: "启用 ccache + dl 缓存加速"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+env:
+  ZWRT_REPO: https://github.com/fxfall/ZWRT.git
+  ZWRT_BRANCH: next
+  # bin/targets/ 下的相对路径
+  TARGET_SUBPATH: zte/zx279133
+  # 本次编译的机型（需与 configs/my.config 中的 DEVICE_ 行保持一致）
+  DEVICES: star_sg350h zte_f7005mv3 skyworth_sk-d849n-cu
+  # 按编译器内容哈希校验，避免 CI 每次重建 toolchain 导致 ccache 失效
+  CCACHE_COMPILERCHECK: content
+  CCACHE_SLOPPINESS: file_macro,locale,time_macros
+  CCACHE_MAXSIZE: 4G
+
+jobs:
+  packages:
+    name: All packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: Checkout config repo
+        uses: actions/checkout@v4
+
+      - name: Sync config repo (同步最新代码)
+        run: |
+          git fetch origin
+          git reset --hard "origin/${GITHUB_REF_NAME}"
+          echo "===== config repo HEAD ====="
+          git log -1 --oneline
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -y
+          for i in 1 2 3; do
+            sudo apt-get install -y --fix-missing -o Acquire::Retries=3 \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler file flex gawk gettext \
+            gcc-multilib g++-multilib git gperf haveged help2man intltool \
+            lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev \
+            libssl-dev libtool libyaml-dev lld llvm ninja-build p7zip p7zip-full patch \
+            pkgconf python3 python3-pip python3-ply python3-docutils python3-pyelftools \
+            qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo time \
+            uglifyjs upx-ucl unzip wget xmlto xsltproc xxd zlib1g-dev zstd && { ok=1; break; }
+            echo "::warning::依赖安装失败，第 $i 次重试"
+            sudo apt-get update -y
+          done
+          [ -n "${ok:-}" ] || { echo "::error::构建依赖安装失败"; exit 1; }
+
+      - name: Clone & sync fxfall/ZWRT (同步最新源码)
+        id: meta
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          git clone --depth=1 -b "$ZWRT_BRANCH" "$ZWRT_REPO" zwrt
+          git -C zwrt fetch --depth=1 origin "$ZWRT_BRANCH"
+          git -C zwrt reset --hard FETCH_HEAD
+          echo "===== ZWRT HEAD ====="
+          git -C zwrt log -1 --format='%h %ad %s' --date=iso
+          SHA=$(git -C zwrt rev-parse --short HEAD)
+          DATE=$(TZ='Asia/Shanghai' date +'%Y%m%d')
+          TAG="$RELEASE_TAG"
+          if [ -z "$TAG" ]; then
+            TAG="zwrt-${DATE}-${SHA}"
+          fi
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "本次发布 Release tag: ${TAG}"
+
+      - name: Restore ccache & dl cache
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.enable_ccache }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            zwrt/.ccache
+            zwrt/dl
+          key: zwrt-ccache-${{ hashFiles('configs/**') }}-${{ github.run_id }}-pkg
+          restore-keys: |
+            zwrt-ccache-${{ hashFiles('configs/**') }}-${{ github.run_id }}-
+            zwrt-ccache-${{ hashFiles('configs/**') }}-
+            zwrt-ccache-
+
+      - name: Add extra feeds (helloworld + zmesh_prplmesh)
+        working-directory: zwrt
+        run: |
+          sed -i '/helloworld/d;/zmesh_prplmesh/d' feeds.conf.default
+          echo "src-git helloworld https://github.com/fw876/helloworld.git" >> feeds.conf.default
+          echo "src-git zmesh_prplmesh https://github.com/fxfall/zmesh-prplmesh.git" >> feeds.conf.default
+          cat feeds.conf.default
+
+      - name: Update & install feeds
+        working-directory: zwrt
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Patch rust host build
+        working-directory: zwrt
+        run: |
+          RUST_MK=feeds/packages/lang/rust/Makefile
+          if [ -f "$RUST_MK" ]; then
+            # rust 官方 CI LLVM 预编译包已 404，改为本地编译 LLVM
+            sed -i 's/--set=llvm.download-ci-llvm=true/--set=llvm.download-ci-llvm=false/' "$RUST_MK"
+            grep -n "download-ci-llvm" "$RUST_MK"
+          fi
+
+      - name: Apply .config (all packages)
+        working-directory: zwrt
+        env:
+          CONFIG_FILE: ${{ inputs.config_file || 'configs/my.config' }}
+          ALL_PACKAGES: ${{ inputs.build_all_packages || false }}
+        run: |
+          cp "${GITHUB_WORKSPACE}/${CONFIG_FILE}" .config
+          # 只编 kmod 模式时跳过 rustdesk，避免为它单独构建 Rust 工具链
+          sed -i '/rustdesk/d' .config
+          printf '\nCONFIG_DEVEL=y\nCONFIG_CCACHE=y\nCONFIG_ALL_KMODS=y\n' >> .config
+          if [ "${ALL_PACKAGES}" = "true" ]; then
+            printf 'CONFIG_ALL=y\n' >> .config
+          fi
+          make defconfig
+          echo "===== .config 中的 TARGET 配置 ====="
+          grep -E '^CONFIG_TARGET' .config || true
+          for dev in $DEVICES; do
+            if ! grep -q "^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_${dev}=y" .config; then
+              echo "::error::.config 缺少 CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_${dev}=y，检查 multi-profile 配置"
+              exit 1
+            fi
+          done
+
+      - name: Download sources
+        working-directory: zwrt
+        run: |
+          set -o pipefail
+          make download -j"$(nproc)"
+          find dl -size -1024c -exec rm -f {} \;
+
+      - name: Build all packages
+        working-directory: zwrt
+        run: |
+          # CONFIG_ALL_KMODS 会选中上游个别在 Linux 7.3.9 下编不出的 kmod
+          # （如 kmod-polynomial / ubootenv-nvram），用 -k 跳过个别失败继续编完其余包
+          make -k -j"$(nproc)" || true
+          # 兜底重建 apk 索引，保证 packages.adb 存在
+          make -k package/index -j1 V=s || true
+          echo "===== 已生成的包数量 ====="
+          find zwrt/bin/targets/${TARGET_SUBPATH}/packages zwrt/bin/packages -name '*.apk' 2>/dev/null | wc -l || true
+
+      - name: Pack packages
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          pack() {
+            local src="$1" name="$2"
+            tar -C "$src" -cf - . | zstd -T0 -9 -o "release/${name}.tar.zst"
+            local size
+            size=$(stat -c%s "release/${name}.tar.zst")
+            # GitHub Release 单个文件上限 2 GB，超过则切分
+            if [ "$size" -gt 1900000000 ]; then
+              split -b 1800M "release/${name}.tar.zst" "release/${name}.tar.zst.part-"
+              rm -f "release/${name}.tar.zst"
+            fi
+          }
+          if [ -d "zwrt/bin/targets/${TARGET_SUBPATH}/packages" ]; then
+            pack "zwrt/bin/targets/${TARGET_SUBPATH}/packages" "zwrt-kmods-packages"
+          fi
+          if [ -d "zwrt/bin/packages" ]; then
+            pack "zwrt/bin/packages" "zwrt-all-packages"
+          fi
+          ls -lh release/
+          if [ -z "$(ls -A release)" ]; then
+            echo "::error::没有产出任何 package 压缩包"
+            exit 1
+          fi
+
+      - name: Upload packages to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "ZWRT ${{ steps.meta.outputs.tag }}"
+          overwrite_files: true
+          body: |
+            - Source: `fxfall/ZWRT@${{ env.ZWRT_BRANCH }}` (`${{ steps.meta.outputs.sha }}`)
+            - Config: `${{ inputs.config_file || 'configs/my.config' }}`
+            - 机型：`star_sg350h` / `zte_f7005mv3` / `skyworth_sk-d849n-cu`，固件由 `Build ZWRT Firmware` 工作流上传到同一 Release（tag 一致时）
+            - 插件：lumen / rustdesk-server / zerotier / wireguard / luci-app-ssr-plus (Xray + Shadowsocks Rust + ShadowsocksR Libev) / zmesh (prplmesh + prplmesh-helper + wpad-mbedtls)
+            - `zwrt-kmods-packages.tar.zst`：目标平台 kmod 与索引（可直接做本地 kmod 源）
+            - `zwrt-all-packages.tar.zst`：本次编译的全部 apk 包，解压后 `apk add ./<包名>.apk` 手动安装
+          files: release/*
+          fail_on_unmatched_files: false

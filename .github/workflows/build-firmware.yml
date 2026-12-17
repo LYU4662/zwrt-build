@@ -1,0 +1,201 @@
+name: Build ZWRT Firmware
+
+# 只编译固件（三机型镜像）并发布到 Release。
+# 编译全部 package/kmod 见独立的 build-packages.yml，可与之并行运行。
+on:
+  workflow_dispatch:
+    inputs:
+      config_file:
+        description: "配置文件路径"
+        required: true
+        default: "configs/my.config"
+      enable_ccache:
+        description: "启用 ccache + dl 缓存加速"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+env:
+  ZWRT_REPO: https://github.com/fxfall/ZWRT.git
+  ZWRT_BRANCH: next
+  # bin/targets/ 下的相对路径
+  TARGET_SUBPATH: zte/zx279133
+  # 本次编译的机型（需与 configs/my.config 中的 DEVICE_ 行保持一致）
+  DEVICES: star_sg350h zte_f7005mv3 skyworth_sk-d849n-cu
+  # 按编译器内容哈希校验，避免 CI 每次重建 toolchain 导致 ccache 失效
+  CCACHE_COMPILERCHECK: content
+  CCACHE_SLOPPINESS: file_macro,locale,time_macros
+  CCACHE_MAXSIZE: 4G
+
+jobs:
+  firmware:
+    name: Firmware
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: Checkout config repo
+        uses: actions/checkout@v4
+
+      - name: Sync config repo (同步最新代码)
+        run: |
+          git fetch origin
+          git reset --hard "origin/${GITHUB_REF_NAME}"
+          echo "===== config repo HEAD ====="
+          git log -1 --oneline
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -y
+          for i in 1 2 3; do
+            sudo apt-get install -y --fix-missing -o Acquire::Retries=3 \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler file flex gawk gettext \
+            gcc-multilib g++-multilib git gperf haveged help2man intltool \
+            lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev \
+            libssl-dev libtool libyaml-dev lld llvm ninja-build p7zip p7zip-full patch \
+            pkgconf python3 python3-pip python3-ply python3-docutils python3-pyelftools \
+            qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo time \
+            uglifyjs upx-ucl unzip wget xmlto xsltproc xxd zlib1g-dev zstd && { ok=1; break; }
+            echo "::warning::依赖安装失败，第 $i 次重试"
+            sudo apt-get update -y
+          done
+          [ -n "${ok:-}" ] || { echo "::error::构建依赖安装失败"; exit 1; }
+
+      - name: Clone & sync fxfall/ZWRT (同步最新源码)
+        id: meta
+        run: |
+          git clone --depth=1 -b "$ZWRT_BRANCH" "$ZWRT_REPO" zwrt
+          git -C zwrt fetch --depth=1 origin "$ZWRT_BRANCH"
+          git -C zwrt reset --hard FETCH_HEAD
+          echo "===== ZWRT HEAD ====="
+          git -C zwrt log -1 --format='%h %ad %s' --date=iso
+          SHA=$(git -C zwrt rev-parse --short HEAD)
+          DATE=$(TZ='Asia/Shanghai' date +'%Y%m%d')
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "tag=zwrt-${DATE}-${SHA}" >> "$GITHUB_OUTPUT"
+
+      # 必须在 git clone 之后恢复缓存，否则非空 zwrt/ 目录会导致 git clone 失败
+      - name: Restore ccache & dl cache
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.enable_ccache }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            zwrt/.ccache
+            zwrt/dl
+          key: zwrt-ccache-${{ hashFiles('configs/**') }}-${{ github.run_id }}-fw
+          restore-keys: |
+            zwrt-ccache-${{ hashFiles('configs/**') }}-${{ github.run_id }}-
+            zwrt-ccache-${{ hashFiles('configs/**') }}-
+            zwrt-ccache-
+
+      - name: Add extra feeds (helloworld + zmesh_prplmesh)
+        working-directory: zwrt
+        run: |
+          sed -i '/helloworld/d;/zmesh_prplmesh/d' feeds.conf.default
+          echo "src-git helloworld https://github.com/fw876/helloworld.git" >> feeds.conf.default
+          echo "src-git zmesh_prplmesh https://github.com/fxfall/zmesh-prplmesh.git" >> feeds.conf.default
+          cat feeds.conf.default
+
+      - name: Update & install feeds
+        working-directory: zwrt
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Patch rust host build
+        working-directory: zwrt
+        run: |
+          RUST_MK=feeds/packages/lang/rust/Makefile
+          if [ -f "$RUST_MK" ]; then
+            # rust 官方 CI LLVM 预编译包已 404，改为本地编译 LLVM
+            sed -i 's/--set=llvm.download-ci-llvm=true/--set=llvm.download-ci-llvm=false/' "$RUST_MK"
+            grep -n "download-ci-llvm" "$RUST_MK"
+          fi
+
+      - name: Apply .config
+        working-directory: zwrt
+        env:
+          CONFIG_FILE: ${{ inputs.config_file || 'configs/my.config' }}
+          ENABLE_CCACHE: ${{ github.event_name != 'workflow_dispatch' || inputs.enable_ccache }}
+        run: |
+          cp "${GITHUB_WORKSPACE}/${CONFIG_FILE}" .config
+          if [ "${ENABLE_CCACHE}" = "true" ]; then
+            printf '\nCONFIG_DEVEL=y\nCONFIG_CCACHE=y\n' >> .config
+          fi
+          make defconfig
+          echo "===== .config 中的 TARGET 配置 ====="
+          grep -E '^CONFIG_TARGET' .config || true
+          for dev in $DEVICES; do
+            if ! grep -q "^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_${dev}=y" .config; then
+              echo "::error::.config 缺少 CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_${dev}=y，检查 multi-profile 配置"
+              exit 1
+            fi
+          done
+          # 关键插件必须保留在最终 .config 中（feed 引入失败会在这里提前报错）
+          for sym in luci-app-lumen rustdesk-server luci-app-rustdesk-server zerotier luci-app-zerotier wireguard-tools luci-app-ssr-plus prplmesh prplmesh-helper wpad-mbedtls; do
+            if ! grep -q "^CONFIG_PACKAGE_${sym}=y" .config; then
+              echo "::error::.config 缺少 CONFIG_PACKAGE_${sym}=y（检查 feeds 是否安装成功）"
+              exit 1
+            fi
+          done
+          echo "===== 关键插件配置 ====="
+          grep -E '^CONFIG_PACKAGE_(luci-app-ssr-plus|prplmesh|wpad)' .config || true
+          grep -E '^CONFIG_PRPLMESH_HELPER' .config || true
+
+      - name: Download sources
+        working-directory: zwrt
+        run: |
+          set -o pipefail
+          make download -j"$(nproc)"
+          find dl -size -1024c -exec rm -f {} \;
+
+      - name: Build firmware
+        working-directory: zwrt
+        env:
+          ENABLE_CCACHE: ${{ github.event_name != 'workflow_dispatch' || inputs.enable_ccache }}
+        run: |
+          if [ "${ENABLE_CCACHE}" = "true" ]; then
+            CCACHE_DIR="$PWD/.ccache" ccache -z || true
+          fi
+          make -j"$(nproc)" || make -j1 V=s
+          if [ "${ENABLE_CCACHE}" = "true" ]; then
+            echo "===== ccache 命中率统计 ====="
+            CCACHE_DIR="$PWD/.ccache" ccache -s || true
+          fi
+
+      - name: Verify & collect firmware
+        run: |
+          echo "===== bin/targets/${TARGET_SUBPATH} 产物 ====="
+          ls -la "zwrt/bin/targets/${TARGET_SUBPATH}" || true
+          mkdir -p release
+          for dev in $DEVICES; do
+            if ! ls "zwrt/bin/targets/${TARGET_SUBPATH}"/*"${dev}"* >/dev/null 2>&1; then
+              echo "::error::没有产出 ${dev} 的固件，请检查 configs/my.config 中的 multi-profile 配置"
+              exit 1
+            fi
+          done
+          find "zwrt/bin/targets/${TARGET_SUBPATH}" -maxdepth 1 -type f -exec cp -v {} release/ \;
+          ls -lh release/
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "ZWRT ${{ steps.meta.outputs.tag }}"
+          overwrite_files: true
+          body: |
+            - Source: `fxfall/ZWRT@${{ env.ZWRT_BRANCH }}` (`${{ steps.meta.outputs.sha }}`)
+            - Config: `${{ inputs.config_file || 'configs/my.config' }}`
+            - 机型：`star_sg350h` / `zte_f7005mv3` / `skyworth_sk-d849n-cu`，按文件名中的机型选择对应固件
+            - 插件：lumen / rustdesk-server / zerotier / wireguard / luci-app-ssr-plus (Xray + Shadowsocks Rust + ShadowsocksR Libev) / zmesh (prplmesh + prplmesh-helper + wpad-mbedtls)
+            - 全部 package / kmod 压缩包由 `Build ZWRT Packages` 工作流上传到同一 Release（tag 一致时）
+          files: release/*
+          fail_on_unmatched_files: false
