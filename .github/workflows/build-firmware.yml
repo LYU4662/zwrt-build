@@ -157,7 +157,7 @@ jobs:
           print('patched', p)
           PY
           sed -n '/define Host\/Configure/,/define Host\/Uninstall/p' "$RUST_MK"
-          ! grep -q 'download-ci-llvm=true' "$RUST_MK"
+          grep -q 'static.rust-lang.org/dist/rustc-' "$RUST_MK"
 
       - name: Apply .config
         working-directory: zwrt
