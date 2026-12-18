@@ -134,10 +134,11 @@ jobs:
           cat > package/kernel/mac80211/patches/subsys/999-fix-trace-h-strncpy.patch <<'PATCH'
           --- a/net/mac80211/trace.h
           +++ b/net/mac80211/trace.h
-          @@ -11,2 +11,3 @@
+          @@ -11,2 +11,4 @@
            #include <linux/tracepoint.h>
           +#include <linux/string.h>
            #include <net/mac80211.h>
+          +#define strncpy strscpy
           PATCH
           echo "已注入 mac80211 trace.h 补丁"
           cat package/kernel/mac80211/patches/subsys/999-fix-trace-h-strncpy.patch
