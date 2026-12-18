@@ -1,0 +1,28 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: MIT
+
+START=95
+STOP=15
+
+SCRIPT="/usr/libexec/p2pblock/p2pblock.sh"
+
+boot() {
+	start "$@"
+}
+
+start() {
+	"$SCRIPT" apply >/dev/null 2>&1 || true
+}
+
+stop() {
+	"$SCRIPT" stop >/dev/null 2>&1 || true
+}
+
+reload() {
+	"$SCRIPT" apply >/dev/null 2>&1 || true
+}
+
+restart() {
+	stop
+	start
+}

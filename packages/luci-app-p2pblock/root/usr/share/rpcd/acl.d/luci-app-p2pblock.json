@@ -1,0 +1,17 @@
+{
+	"luci-app-p2pblock": {
+		"description": "Grant access to P2P CDN upload blocker (live/video stream PCDN filter)",
+		"read": {
+			"ubus": {
+				"luci.p2pblock": [ "status" ]
+			},
+			"uci": [ "p2pblock" ]
+		},
+		"write": {
+			"ubus": {
+				"luci.p2pblock": [ "apply" ]
+			},
+			"uci": [ "p2pblock" ]
+		}
+	}
+}

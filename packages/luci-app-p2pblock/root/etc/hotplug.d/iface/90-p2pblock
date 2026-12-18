@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Re-apply rules after WAN interface comes up/updates.
+
+case "$INTERFACE" in
+	wan|wan6|wan_6|pppoe-wan)
+		case "$ACTION" in
+			ifup|ifupdate|ifdown)
+				/usr/libexec/p2pblock/p2pblock.sh apply >/dev/null 2>&1 &
+				;;
+		esac
+		;;
+esac

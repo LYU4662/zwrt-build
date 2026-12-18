@@ -1,0 +1,14 @@
+{
+	"admin/services/p2pblock": {
+		"title": "P2P 上传屏蔽",
+		"order": 58,
+		"action": {
+			"type": "view",
+			"path": "p2pblock/main"
+		},
+		"depends": {
+			"acl": [ "luci-app-p2pblock" ],
+			"uci": { "p2pblock": true }
+		}
+	}
+}

@@ -1,0 +1,101 @@
+'use strict';
+// SPDX-License-Identifier: MIT
+// Native in-process rpcd ucode backend for luci-app-p2pblock
+
+import { readfile, popen } from 'fs';
+import { cursor } from 'uci';
+
+const SCRIPT = '/usr/libexec/p2pblock/p2pblock.sh';
+const DNS_CONF = '/tmp/dnsmasq.d/p2pblock.conf';
+
+function run_cmd(cmd) {
+	let fd = popen(cmd);
+	if (!fd) return '';
+	let out = fd.read('all') || '';
+	fd.close();
+	return out;
+}
+
+function to_bool(v, def_val) {
+	if (v == null || v === '') return def_val;
+	let s = '' + v;
+	if (s == '1' || s == 'true' || s == 'yes' || s == 'on') return true;
+	if (s == '0' || s == 'false' || s == 'no' || s == 'off') return false;
+	return def_val;
+}
+
+function read_conf() {
+	let u = cursor();
+	u.load('p2pblock');
+	return {
+		enabled: to_bool(u.get('p2pblock', 'main', 'enabled'), true),
+		block_domains: to_bool(u.get('p2pblock', 'main', 'block_domains'), true),
+		builtin_domains: to_bool(u.get('p2pblock', 'main', 'builtin_domains'), true),
+		block_ips: to_bool(u.get('p2pblock', 'main', 'block_ips'), true),
+		custom_domains: u.get('p2pblock', 'main', 'custom_domains') || '',
+		custom_ips: u.get('p2pblock', 'main', 'custom_ips') || ''
+	};
+}
+
+function collect_status() {
+	let cfg = read_conf();
+
+	let dns_raw = readfile(DNS_CONF) || '';
+	let dns_rules = 0;
+	for (let line in split(dns_raw, '\n')) {
+		if (match(line, /^address=\/[^\/]+\/0\.0\.0\.0$/))
+			dns_rules++;
+	}
+
+	let nft_raw = run_cmd('nft list table inet p2pblock 2>/dev/null');
+	let nft_active = (length(nft_raw) > 0);
+	let flat = replace(nft_raw, /[ \t\r\n]+/g, ' ');
+	let ip_rules = 0;
+	for (let p in split(flat, 'elements = {')) {
+		let seg = split(p, '}')[0] ?? '';
+		if (seg === '') continue;
+		for (let e in split(seg, ',')) {
+			if (trim(e) !== '')
+				ip_rules++;
+		}
+	}
+	let dropped_packets = 0;
+	let dropped_bytes = 0;
+	for (let p in split(flat, 'counter packets ')) {
+		let mc = match(p, /^([0-9]+) bytes ([0-9]+)/);
+		if (mc) {
+			dropped_packets += int(mc[1]);
+			dropped_bytes += int(mc[2]);
+		}
+	}
+
+	return {
+		ok: true,
+		config: cfg,
+		dns_active: dns_rules > 0,
+		nft_active: nft_active,
+		dns_rules: dns_rules,
+		ip_rules: ip_rules,
+		dropped_packets: dropped_packets,
+		dropped_bytes: dropped_bytes
+	};
+}
+
+let methods = {
+	status: {
+		call: function() {
+			return collect_status();
+		}
+	},
+
+	apply: {
+		call: function() {
+			let out = trim(run_cmd(SCRIPT + ' apply 2>&1'));
+			let res = collect_status();
+			res.output = out;
+			return res;
+		}
+	}
+};
+
+return { 'luci.p2pblock': methods };
