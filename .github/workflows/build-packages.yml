@@ -254,7 +254,7 @@ jobs:
           done
           # 指定包含的插件必须保留（CONFIG_ALL_KMODS 模式下 kmod 会变成 =m，故允许 y/m）
           missing=""
-          for sym in luci-app-zte-iptv luci-app-prism luci-app-flowproxy dae mcfast luci-app-ksmbd luci-app-cifs-mount ntfs-3g zram-swap kmod-usb-net-rtl8152 kmod-usb-net-rndis kmod-usb-net-cdc-ncm uqmi umbim luci-app-upnp luci-app-wol luci-app-fwupdate; do
+          for sym in luci-app-zte-iptv luci-app-prism luci-app-flowproxy dae mcfast luci-app-ksmbd luci-app-cifs-mount ntfs-3g zram-swap kmod-usb-net-rtl8152 kmod-usb-net-rndis kmod-usb-net-cdc-ncm uqmi umbim luci-app-upnp luci-app-wol luci-app-fwupdate kmod-mt7915e kmod-mt7916-firmware zte-wlan-caldata; do
             if ! grep -Eq "^CONFIG_PACKAGE_${sym}=[ym]$" .config; then
               missing="${missing} ${sym}"
             fi

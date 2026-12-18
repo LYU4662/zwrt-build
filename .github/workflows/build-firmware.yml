@@ -212,7 +212,7 @@ jobs:
           done
           # 关键插件必须保留在最终 .config 中（feed 引入失败/依赖不满足会在这里提前报错）
           missing=""
-          for sym in luci-app-lumen rustdesk-server luci-app-rustdesk-server zerotier luci-app-zerotier wireguard-tools luci-app-ssr-plus prplmesh prplmesh-helper wpad-mbedtls luci-app-zte-iptv luci-app-prism luci-app-flowproxy dae mcfast luci-app-ksmbd luci-app-cifs-mount ntfs-3g zram-swap kmod-usb-net-rtl8152 kmod-usb-net-rndis kmod-usb-net-cdc-ncm uqmi umbim luci-app-upnp luci-app-wol luci-app-fwupdate; do
+          for sym in luci-app-lumen rustdesk-server luci-app-rustdesk-server zerotier luci-app-zerotier wireguard-tools luci-app-ssr-plus prplmesh prplmesh-helper wpad-mbedtls kmod-mt7915e kmod-mt7916-firmware zte-wlan-caldata luci-app-zte-iptv luci-app-prism luci-app-flowproxy dae mcfast luci-app-ksmbd luci-app-cifs-mount ntfs-3g zram-swap kmod-usb-net-rtl8152 kmod-usb-net-rndis kmod-usb-net-cdc-ncm uqmi umbim luci-app-upnp luci-app-wol luci-app-fwupdate; do
             if ! grep -q "^CONFIG_PACKAGE_${sym}=y" .config; then
               missing="${missing} ${sym}"
             fi
