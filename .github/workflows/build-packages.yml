@@ -302,7 +302,18 @@ jobs:
           df -h /
           # CONFIG_ALL_KMODS 会选中上游个别在 Linux 7.3.9 下编不出的 kmod
           # （如 kmod-polynomial / ubootenv-nvram），用 -k 跳过个别失败继续编完其余包
-          make -k -j"$(nproc)" || true
+          if ! make -k -j"$(nproc)"; then
+            echo "===== 构建存在失败，输出 kernel/linux 与 mac80211 详细错误 ====="
+            for p in package/kernel/linux package/kernel/mac80211; do
+              echo "===== 重试 $p V=s ====="
+              make "$p/compile" V=s 2>&1 | tail -n 180 || true
+            done
+            echo "===== logs 目录中相关日志 ====="
+            for f in $(find logs -type f 2>/dev/null | grep -E 'mac80211|kernel/linux' | head -10); do
+              echo "=== $f ==="
+              tail -n 80 "$f" || true
+            done
+          fi
           # 兜底重建 apk 索引，保证 packages.adb 存在
           make -k package/index -j1 V=s || true
           echo "===== 编译后磁盘空间 ====="
