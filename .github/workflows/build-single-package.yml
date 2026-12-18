@@ -43,6 +43,7 @@ env:
   CCACHE_COMPILERCHECK: content
   CCACHE_SLOPPINESS: file_macro,locale,time_macros
   CCACHE_MAXSIZE: 4G
+  CCACHE_DIR: ${{ github.workspace }}/zwrt/.ccache
 
 jobs:
   single-package:
@@ -157,6 +158,22 @@ jobs:
             exit 1
           fi
           grep -nE '^CONFIG_(TARGET_zte|TARGET_MULTI_PROFILE|PACKAGE_luci-app-lumen|CCACHE|DEVEL)' .config || true
+
+      - name: Build tools & toolchain
+        working-directory: zwrt
+        run: |
+          # 单包编译不会自动构建 host 工具（如 libdeflate-gzip）与 toolchain，需先显式准备
+          if ! make -j"$(nproc)" tools/install; then
+            echo "===== tools/install 失败，V=s 输出尾部日志 ====="
+            make -j1 tools/install V=s 2>&1 | tail -n 200 || true
+            exit 1
+          fi
+          if ! make -j"$(nproc)" toolchain/install; then
+            echo "===== toolchain/install 失败，V=s 输出尾部日志 ====="
+            make -j1 toolchain/install V=s 2>&1 | tail -n 200 || true
+            exit 1
+          fi
+          make -j"$(nproc)" target/linux/prepare
 
       - name: Build single package
         working-directory: zwrt
