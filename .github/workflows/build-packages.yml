@@ -160,6 +160,20 @@ jobs:
             zwrt-ccache-${{ hashFiles('configs/**') }}-
             zwrt-ccache-
 
+      - name: Fix mac80211 trace.h for kernel 7.3 (missing <linux/string.h>)
+        working-directory: zwrt
+        run: |
+          cat > package/kernel/mac80211/patches/subsys/999-fix-trace-h-strncpy.patch <<'PATCH'
+          --- a/net/mac80211/trace.h
+          +++ b/net/mac80211/trace.h
+          @@ -11,2 +11,3 @@
+           #include <linux/tracepoint.h>
+          +#include <linux/string.h>
+           #include <net/mac80211.h>
+          PATCH
+          echo "已注入 mac80211 trace.h 补丁"
+          cat package/kernel/mac80211/patches/subsys/999-fix-trace-h-strncpy.patch
+
       - name: Add extra feeds (helloworld + zmesh_prplmesh)
         working-directory: zwrt
         run: |
@@ -329,6 +343,12 @@ jobs:
               echo "::error::缺少 packages.adb 索引"
               exit 1
             fi
+            for need in kmod-mac80211 kmod-mt7915e; do
+              if ! ls kmods-site/packages/${need}-*.apk >/dev/null 2>&1; then
+                echo "::error::kmods 源缺少 ${need}，Wi-Fi 驱动编译可能失败（检查 mac80211 日志）"
+                exit 1
+              fi
+            done
             echo "===== kmod 软件源内容 ====="
             echo "packages.adb: $(ls -lh kmods-site/packages/packages.adb | awk '{print $5}')"
             echo "kmod apk 数量: $(find kmods-site/packages -maxdepth 1 -name '*.apk' | wc -l)"

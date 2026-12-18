@@ -128,6 +128,20 @@ jobs:
             zwrt-ccache-${{ hashFiles('configs/**') }}-
             zwrt-ccache-
 
+      - name: Fix mac80211 trace.h for kernel 7.3 (missing <linux/string.h>)
+        working-directory: zwrt
+        run: |
+          cat > package/kernel/mac80211/patches/subsys/999-fix-trace-h-strncpy.patch <<'PATCH'
+          --- a/net/mac80211/trace.h
+          +++ b/net/mac80211/trace.h
+          @@ -11,2 +11,3 @@
+           #include <linux/tracepoint.h>
+          +#include <linux/string.h>
+           #include <net/mac80211.h>
+          PATCH
+          echo "已注入 mac80211 trace.h 补丁"
+          cat package/kernel/mac80211/patches/subsys/999-fix-trace-h-strncpy.patch
+
       - name: Add extra feeds (helloworld + zmesh_prplmesh)
         working-directory: zwrt
         run: |
