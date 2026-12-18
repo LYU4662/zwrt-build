@@ -248,7 +248,16 @@ jobs:
           if [ "${ENABLE_CCACHE}" = "true" ]; then
             CCACHE_DIR="$PWD/.ccache" ccache -z || true
           fi
-          make -j"$(nproc)"
+          if ! make -j"$(nproc)"; then
+            echo "===== 构建失败，输出 mac80211 / mt76 详细编译日志 ====="
+            for f in $(find logs -type f 2>/dev/null | grep -E 'mac80211|mt76' | head -20); do
+              echo "=== $f ==="
+              tail -n 150 "$f" || true
+            done
+            echo "===== 单独重试 mac80211 查看详细错误 ====="
+            make package/kernel/mac80211/compile V=s 2>&1 | tail -n 260 || true
+            exit 1
+          fi
           if [ "${ENABLE_CCACHE}" = "true" ]; then
             echo "===== ccache 命中率统计 ====="
             CCACHE_DIR="$PWD/.ccache" ccache -s || true
