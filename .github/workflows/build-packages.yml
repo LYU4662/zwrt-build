@@ -254,6 +254,9 @@ jobs:
           # 与当次构建的固件共享同一签名密钥与 vermagic，用于自建 kmod 软件源（发布到 GitHub Pages）
           if [ "${ALL_KMODS}" != "false" ]; then
             printf 'CONFIG_ALL_KMODS=y\n' >> .config
+            # Linux 7.3.9 下 package/kernel/linux 打包 kmod-sound-core 时缺少 snd-compress.ko 会中断全部 kmod 构建，
+            # 禁用该 kmod（依赖它的 sound 子模块会随之关闭）以保证 kmod 源完整产出
+            printf '# CONFIG_PACKAGE_kmod-sound-core is not set\n' >> .config
           fi
           if [ "${ALL_PACKAGES}" = "true" ]; then
             printf 'CONFIG_ALL=y\n' >> .config
