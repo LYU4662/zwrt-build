@@ -272,14 +272,14 @@ jobs:
           done
           # 指定包含的插件必须保留（CONFIG_ALL_KMODS 模式下 kmod 会变成 =m，故允许 y/m）
           missing=""
-          for sym in luci-app-zte-iptv luci-app-prism luci-app-flowproxy dae mcfast luci-app-ksmbd luci-app-cifs-mount ntfs-3g zram-swap kmod-usb-net-rtl8152 kmod-usb-net-rndis kmod-usb-net-cdc-ncm uqmi umbim luci-app-upnp luci-app-wol luci-app-fwupdate kmod-mt7915e kmod-mt7916-firmware zte-wlan-caldata; do
+          for sym in luci-app-zte-iptv luci-app-zte-oc luci-app-openvpn openvpn-openssl luci-app-zmesh zmeshd zmeshd-ir zmesh-ctl dae mcfast luci-app-ksmbd luci-app-cifs-mount ntfs-3g zram-swap kmod-usb-net-rtl8152 kmod-usb-net-rndis kmod-usb-net-cdc-ncm uqmi umbim luci-app-upnp luci-app-wol luci-app-fwupdate kmod-mt7915e kmod-mt7916-firmware zte-wlan-caldata; do
             if ! grep -Eq "^CONFIG_PACKAGE_${sym}=[ym]$" .config; then
               missing="${missing} ${sym}"
             fi
           done
           if [ -n "${missing}" ]; then
             echo "===== 调试：BPF / 关键包 .config 状态 ====="
-            grep -nE '^(# )?CONFIG_(HAS_BPF_TOOLCHAIN|NEED_BPF_TOOLCHAIN|BPF_TOOLCHAIN|USE_LLVM|KERNEL_DEBUG_INFO_BTF|KERNEL_XDP_SOCKETS)|CONFIG_PACKAGE_(dae|mcfast|luci-app-prism|kmod-xdp-sockets-diag|kmod-sched-bpf|kmod-nft-tproxy|kmod-nft-socket)' .config | head -60 || true
+            grep -nE '^(# )?CONFIG_(HAS_BPF_TOOLCHAIN|NEED_BPF_TOOLCHAIN|BPF_TOOLCHAIN|USE_LLVM|KERNEL_DEBUG_INFO_BTF|KERNEL_XDP_SOCKETS)|CONFIG_PACKAGE_(dae|mcfast|luci-app-zte-oc|kmod-xdp-sockets-diag|kmod-sched-bpf|kmod-nft-tproxy|kmod-nft-socket)' .config | head -60 || true
             echo "===== 调试：tmp/.config-package.in 中 PACKAGE_dae / PACKAGE_mcfast ====="
             grep -n -A16 -E '^(menu)?config PACKAGE_(dae|mcfast)$' tmp/.config-package.in 2>/dev/null | head -80 || true
             echo "===== 调试：tmp/.packageinfo 中 dae / mcfast 元数据 ====="
@@ -289,7 +289,7 @@ jobs:
             exit 1
           fi
           echo "===== 指定插件配置 ====="
-          grep -E '^CONFIG_PACKAGE_(luci-app-zte-iptv|luci-app-prism|luci-app-flowproxy|dae|mcfast|luci-app-ksmbd|luci-app-cifs-mount|ntfs-3g|zram-swap|kmod-usb-net-rtl8152|kmod-usb-net-rndis|kmod-usb-net-cdc-ncm|uqmi|umbim|luci-app-upnp|luci-app-wol|luci-app-fwupdate)=' .config || true
+          grep -E '^CONFIG_PACKAGE_(luci-app-zte-iptv|luci-app-zte-oc|luci-app-openvpn|openvpn-openssl|luci-app-zmesh|zmeshd|zmeshd-ir|zmesh-ctl|dae|mcfast|luci-app-ksmbd|luci-app-cifs-mount|ntfs-3g|zram-swap|kmod-usb-net-rtl8152|kmod-usb-net-rndis|kmod-usb-net-cdc-ncm|uqmi|umbim|luci-app-upnp|luci-app-wol|luci-app-fwupdate)=' .config || true
 
       - name: Download sources
         working-directory: zwrt
@@ -426,7 +426,7 @@ jobs:
             - Source: `fxfall/ZWRT@${{ env.ZWRT_BRANCH }}` (`${{ steps.meta.outputs.sha }}`)
             - Config: `${{ inputs.config_file || 'configs/my.config' }}`
             - 机型：`star_sg350h` / `zte_f7005mv3` / `skyworth_sk-d849n-cu`，固件由 `Build ZWRT Firmware` 工作流上传到同一 Release（tag 一致时）
-            - 插件：lumen / rustdesk-server / zerotier / wireguard / luci-app-ssr-plus (Xray + Shadowsocks Rust + ShadowsocksR Libev) / zmesh (prplmesh + prplmesh-helper + wpad-mbedtls) / zte-iptv / prism / flowproxy / dae / mcfast / ksmbd / cifs-mount / ntfs-3g / zram-swap / usb-net / uqmi / umbim / upnp / wol / fwupdate
+            - 插件：lumen / rustdesk-server / zerotier / wireguard / openvpn (server+client+luci) / luci-app-ssr-plus (Xray + Shadowsocks Rust + ShadowsocksR Libev) / zmesh (zmeshd + zmeshd-ir + zmesh-ctl + luci-app-zmesh) / prplmesh (prplmesh + prplmesh-helper + wpad-mbedtls) / zte-iptv / NPU 超频 (luci-app-zte-oc) / dae / mcfast / ksmbd / cifs-mount / ntfs-3g / zram-swap / usb-net / uqmi / umbim / upnp / wol / fwupdate
             - **kmod 软件源（GitHub Pages）**：`https://lyu4662.github.io/zwrt-build/packages/packages.adb`
               - 路由器上：`echo "https://lyu4662.github.io/zwrt-build/packages/packages.adb" >> /etc/apk/repositories.d/customfeeds.list && apk update && apk add <包名>`
             - `zwrt-kmods-packages.tar.zst`：解压后为 `packages/` 目录（含 `packages.adb` 索引与全部 `kmod-*.apk`，与固件共享同一签名密钥与 vermagic），可自行放到任意 HTTP 文件服务或 GitHub Pages
