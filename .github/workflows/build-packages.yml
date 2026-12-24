@@ -421,7 +421,7 @@ jobs:
             - Source: `fxfall/ZWRT@${{ env.ZWRT_BRANCH }}` (`${{ steps.meta.outputs.sha }}`)
             - Config: `${{ inputs.config_file || 'configs/my.config' }}`
             - 机型：`star_sg350h` / `zte_f7005mv3` / `skyworth_sk-d849n-cu`，固件由 `Build ZWRT Firmware` 工作流上传到同一 Release（tag 一致时）
-            - 插件：lumen / rustdesk-server / zerotier / wireguard / openvpn (server+client+luci) / luci-app-ssr-plus (Xray + Shadowsocks Rust + ShadowsocksR Libev) / zmesh (zmeshd + zmeshd-ir + zmesh-ctl + luci-app-zmesh) / prplmesh (prplmesh + prplmesh-helper + wpad-mbedtls) / zte-iptv / NPU 超频 (luci-app-zte-oc) / ksmbd / cifs-mount / ntfs-3g / zram-swap / usb-net / uqmi / umbim / upnp / wol / fwupdate
+            - 插件：lumen / rustdesk-server / wireguard / openvpn (server+client+luci) / luci-app-ssr-plus (Xray + Shadowsocks Rust + ShadowsocksR Libev) / zmesh (zmeshd + zmeshd-ir + zmesh-ctl + luci-app-zmesh) / prplmesh (prplmesh + prplmesh-helper + wpad-mbedtls) / zte-iptv / NPU 超频 (luci-app-zte-oc) / ksmbd / cifs-mount / ntfs-3g / zram-swap / usb-net / uqmi / umbim / upnp / wol / fwupdate
             - **kmod 软件源（GitHub Pages）**：`https://lyu4662.github.io/zwrt-build/packages/packages.adb`
               - 路由器上：`echo "https://lyu4662.github.io/zwrt-build/packages/packages.adb" >> /etc/apk/repositories.d/customfeeds.list && apk update && apk add <包名>`
             - `zwrt-kmods-packages.tar.zst`：解压后为 `packages/` 目录（含 `packages.adb` 索引与全部 `kmod-*.apk`，与固件共享同一签名密钥与 vermagic），可自行放到任意 HTTP 文件服务或 GitHub Pages
