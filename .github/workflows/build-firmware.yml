@@ -227,19 +227,14 @@ jobs:
           done
           # 关键插件必须保留在最终 .config 中（feed 引入失败/依赖不满足会在这里提前报错）
           missing=""
-          for sym in luci-app-lumen rustdesk-server luci-app-rustdesk-server zerotier luci-app-zerotier wireguard-tools luci-app-openvpn openvpn-openssl kmod-tun luci-app-ssr-plus zmeshd zmeshd-ir zmesh-ctl luci-app-zmesh prplmesh prplmesh-helper wpad-mbedtls kmod-mt7915e kmod-mt7916-firmware zte-wlan-caldata luci-app-zte-iptv luci-app-zte-oc dae mcfast luci-app-ksmbd luci-app-cifs-mount ntfs-3g zram-swap kmod-usb-net-rtl8152 kmod-usb-net-rndis kmod-usb-net-cdc-ncm uqmi umbim luci-app-upnp luci-app-wol luci-app-fwupdate; do
+          for sym in luci-app-lumen rustdesk-server luci-app-rustdesk-server zerotier luci-app-zerotier wireguard-tools luci-app-openvpn openvpn-openssl kmod-tun luci-app-ssr-plus zmeshd zmeshd-ir zmesh-ctl luci-app-zmesh prplmesh prplmesh-helper wpad-mbedtls kmod-mt7915e kmod-mt7916-firmware zte-wlan-caldata luci-app-zte-iptv luci-app-zte-oc luci-app-ksmbd luci-app-cifs-mount ntfs-3g zram-swap kmod-usb-net-rtl8152 kmod-usb-net-rndis kmod-usb-net-cdc-ncm uqmi umbim luci-app-upnp luci-app-wol luci-app-fwupdate; do
             if ! grep -q "^CONFIG_PACKAGE_${sym}=y" .config; then
               missing="${missing} ${sym}"
             fi
           done
           if [ -n "${missing}" ]; then
-            echo "===== 调试：BPF / 关键包 .config 状态 ====="
-            grep -nE '^(# )?CONFIG_(HAS_BPF_TOOLCHAIN|NEED_BPF_TOOLCHAIN|BPF_TOOLCHAIN|USE_LLVM|KERNEL_DEBUG_INFO_BTF|KERNEL_XDP_SOCKETS)|CONFIG_PACKAGE_(dae|mcfast|luci-app-zte-oc|kmod-xdp-sockets-diag|kmod-sched-bpf|kmod-nft-tproxy|kmod-nft-socket)' .config | head -60 || true
-            echo "===== 调试：tmp/.config-package.in 中 PACKAGE_dae / PACKAGE_mcfast ====="
-            grep -n -A16 -E '^(menu)?config PACKAGE_(dae|mcfast)$' tmp/.config-package.in 2>/dev/null | head -80 || true
-            echo "===== 调试：tmp/.packageinfo 中 dae / mcfast 元数据 ====="
-            grep -n -A8 -E '^Package: (dae|mcfast)$' tmp/.packageinfo 2>/dev/null | head -40 || true
-            ls tmp/ 2>/dev/null | head -10 || true
+            echo "===== 调试：相关包 .config 状态 ====="
+            grep -nE 'CONFIG_PACKAGE_(luci-app-zte-oc|zmeshd|zmeshd-ir|zmesh-ctl|luci-app-zmesh|luci-app-openvpn|openvpn-openssl|kmod-tun|prplmesh|prplmesh-helper|wpad)' .config | head -60 || true
             echo "::error::.config 缺少以下插件配置：${missing}（检查 feeds/依赖是否满足）"
             exit 1
           fi
@@ -302,7 +297,7 @@ jobs:
             - Source: `fxfall/ZWRT@${{ env.ZWRT_BRANCH }}` (`${{ steps.meta.outputs.sha }}`)
             - Config: `${{ inputs.config_file || 'configs/my.config' }}`
             - 机型：`star_sg350h` / `zte_f7005mv3` / `skyworth_sk-d849n-cu`，按文件名中的机型选择对应固件
-            - 插件：lumen / rustdesk-server / zerotier / wireguard / openvpn (server+client+luci) / luci-app-ssr-plus (Xray + Shadowsocks Rust + ShadowsocksR Libev) / zmesh (zmeshd + zmeshd-ir + zmesh-ctl + luci-app-zmesh) / prplmesh (prplmesh + prplmesh-helper + wpad-mbedtls) / zte-iptv / NPU 超频 (luci-app-zte-oc) / dae / mcfast / ksmbd / cifs-mount / ntfs-3g / zram-swap / usb-net / uqmi / umbim / upnp / wol / fwupdate
+            - 插件：lumen / rustdesk-server / zerotier / wireguard / openvpn (server+client+luci) / luci-app-ssr-plus (Xray + Shadowsocks Rust + ShadowsocksR Libev) / zmesh (zmeshd + zmeshd-ir + zmesh-ctl + luci-app-zmesh) / prplmesh (prplmesh + prplmesh-helper + wpad-mbedtls) / zte-iptv / NPU 超频 (luci-app-zte-oc) / ksmbd / cifs-mount / ntfs-3g / zram-swap / usb-net / uqmi / umbim / upnp / wol / fwupdate
             - 自建 kmod 软件源（由 `Build ZWRT Packages` 工作流发布到 GitHub Pages）：`https://lyu4662.github.io/zwrt-build/packages/packages.adb`
             - 全部 package / kmod 压缩包由 `Build ZWRT Packages` 工作流上传到同一 Release（tag 一致时）
           files: release/*
