@@ -227,7 +227,7 @@ jobs:
           done
           # 关键插件必须保留在最终 .config 中（feed 引入失败/依赖不满足会在这里提前报错）
           missing=""
-          for sym in luci-app-lumen rustdesk-server luci-app-rustdesk-server wireguard-tools luci-app-openvpn openvpn-openssl kmod-tun luci-app-ssr-plus zmeshd zmeshd-ir zmesh-ctl luci-app-zmesh prplmesh prplmesh-helper wpad-mbedtls kmod-mt7915e kmod-mt7916-firmware zte-wlan-caldata luci-app-zte-iptv luci-app-zte-oc luci-app-ksmbd luci-app-cifs-mount ntfs-3g zram-swap kmod-usb-net-rtl8152 kmod-usb-net-rndis kmod-usb-net-cdc-ncm uqmi umbim luci-app-upnp luci-app-wol luci-app-fwupdate; do
+          for sym in luci-app-lumen rustdesk-server luci-app-rustdesk-server wireguard-tools luci-app-openvpn openvpn-openssl kmod-tun strongswan-default strongswan-swanctl strongswan-mod-x509 strongswan-mod-kernel-netlink luci-app-strongswan-swanctl luci-app-ssr-plus zmeshd zmeshd-ir zmesh-ctl luci-app-zmesh prplmesh prplmesh-helper wpad-mbedtls kmod-mt7915e kmod-mt7916-firmware zte-wlan-caldata luci-app-zte-iptv luci-app-zte-oc luci-app-ksmbd luci-app-cifs-mount ntfs-3g zram-swap kmod-usb-net-rtl8152 kmod-usb-net-rndis kmod-usb-net-cdc-ncm uqmi umbim luci-app-upnp luci-app-wol luci-app-fwupdate; do
             if ! grep -q "^CONFIG_PACKAGE_${sym}=y" .config; then
               missing="${missing} ${sym}"
             fi
@@ -301,7 +301,7 @@ jobs:
             - Source: `fxfall/ZWRT@${{ env.ZWRT_BRANCH }}` (`${{ steps.meta.outputs.sha }}`)
             - Config: `${{ inputs.config_file || 'configs/my.config' }}`
             - 机型：`star_sg350h` / `zte_f7005mv3` / `skyworth_sk-d849n-cu`，按文件名中的机型选择对应固件
-            - 插件：lumen / rustdesk-server / wireguard / openvpn (server+client+luci) / luci-app-ssr-plus (Xray + Shadowsocks Rust + ShadowsocksR Libev) / zmesh (zmeshd + zmeshd-ir + zmesh-ctl + luci-app-zmesh) / prplmesh (prplmesh + prplmesh-helper + wpad-mbedtls) / zte-iptv / NPU 超频 (luci-app-zte-oc) / ksmbd / cifs-mount / ntfs-3g / zram-swap / usb-net / uqmi / umbim / upnp / wol / fwupdate
+            - 插件：lumen / rustdesk-server / wireguard / openvpn (server+client+luci) / strongswan (IPsec IKEv2/IKEv1 + swanctl LuCI) / luci-app-ssr-plus (Xray + Shadowsocks Rust + ShadowsocksR Libev) / zmesh (zmeshd + zmeshd-ir + zmesh-ctl + luci-app-zmesh) / prplmesh (prplmesh + prplmesh-helper + wpad-mbedtls) / zte-iptv / NPU 超频 (luci-app-zte-oc) / ksmbd / cifs-mount / ntfs-3g / zram-swap / usb-net / uqmi / umbim / upnp / wol / fwupdate
             - 自建 kmod 软件源（由 `Build ZWRT Packages` 工作流发布到 GitHub Pages）：`https://lyu4662.github.io/zwrt-build/packages/packages.adb`
             - 全部 package / kmod 压缩包由 `Build ZWRT Packages` 工作流上传到同一 Release（tag 一致时）
           files: release/*

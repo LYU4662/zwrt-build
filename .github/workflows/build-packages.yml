@@ -272,7 +272,7 @@ jobs:
           done
           # 指定包含的插件必须保留（CONFIG_ALL_KMODS 模式下 kmod 会变成 =m，故允许 y/m）
           missing=""
-          for sym in luci-app-zte-iptv luci-app-zte-oc luci-app-openvpn openvpn-openssl luci-app-zmesh zmeshd zmeshd-ir zmesh-ctl luci-app-ksmbd luci-app-cifs-mount ntfs-3g zram-swap kmod-usb-net-rtl8152 kmod-usb-net-rndis kmod-usb-net-cdc-ncm uqmi umbim luci-app-upnp luci-app-wol luci-app-fwupdate kmod-mt7915e kmod-mt7916-firmware zte-wlan-caldata; do
+          for sym in luci-app-zte-iptv luci-app-zte-oc luci-app-openvpn openvpn-openssl strongswan-default luci-app-strongswan-swanctl luci-app-zmesh zmeshd zmeshd-ir zmesh-ctl luci-app-ksmbd luci-app-cifs-mount ntfs-3g zram-swap kmod-usb-net-rtl8152 kmod-usb-net-rndis kmod-usb-net-cdc-ncm uqmi umbim luci-app-upnp luci-app-wol luci-app-fwupdate kmod-mt7915e kmod-mt7916-firmware zte-wlan-caldata; do
             if ! grep -Eq "^CONFIG_PACKAGE_${sym}=[ym]$" .config; then
               missing="${missing} ${sym}"
             fi
@@ -284,7 +284,7 @@ jobs:
             exit 1
           fi
           echo "===== 指定插件配置 ====="
-          grep -E '^CONFIG_PACKAGE_(luci-app-zte-iptv|luci-app-zte-oc|luci-app-openvpn|openvpn-openssl|luci-app-zmesh|zmeshd|zmeshd-ir|zmesh-ctl|luci-app-ksmbd|luci-app-cifs-mount|ntfs-3g|zram-swap|kmod-usb-net-rtl8152|kmod-usb-net-rndis|kmod-usb-net-cdc-ncm|uqmi|umbim|luci-app-upnp|luci-app-wol|luci-app-fwupdate)=' .config || true
+          grep -E '^CONFIG_PACKAGE_(luci-app-zte-iptv|luci-app-zte-oc|luci-app-openvpn|openvpn-openssl|strongswan-default|strongswan-swanctl|luci-app-strongswan-swanctl|luci-app-zmesh|zmeshd|zmeshd-ir|zmesh-ctl|luci-app-ksmbd|luci-app-cifs-mount|ntfs-3g|zram-swap|kmod-usb-net-rtl8152|kmod-usb-net-rndis|kmod-usb-net-cdc-ncm|uqmi|umbim|luci-app-upnp|luci-app-wol|luci-app-fwupdate)=' .config || true
           if grep -q '^CONFIG_OPENVPN_OPENSSL_ENABLE_DCO=y' .config; then
             echo "::error::OPENVPN_OPENSSL_ENABLE_DCO 仍被启用，kmod-ovpn-backports 与 Linux 7.3 不兼容，请检查 my.config"
             exit 1
@@ -425,7 +425,7 @@ jobs:
             - Source: `fxfall/ZWRT@${{ env.ZWRT_BRANCH }}` (`${{ steps.meta.outputs.sha }}`)
             - Config: `${{ inputs.config_file || 'configs/my.config' }}`
             - 机型：`star_sg350h` / `zte_f7005mv3` / `skyworth_sk-d849n-cu`，固件由 `Build ZWRT Firmware` 工作流上传到同一 Release（tag 一致时）
-            - 插件：lumen / rustdesk-server / wireguard / openvpn (server+client+luci) / luci-app-ssr-plus (Xray + Shadowsocks Rust + ShadowsocksR Libev) / zmesh (zmeshd + zmeshd-ir + zmesh-ctl + luci-app-zmesh) / prplmesh (prplmesh + prplmesh-helper + wpad-mbedtls) / zte-iptv / NPU 超频 (luci-app-zte-oc) / ksmbd / cifs-mount / ntfs-3g / zram-swap / usb-net / uqmi / umbim / upnp / wol / fwupdate
+            - 插件：lumen / rustdesk-server / wireguard / openvpn (server+client+luci) / strongswan (IPsec IKEv2/IKEv1 + swanctl LuCI) / luci-app-ssr-plus (Xray + Shadowsocks Rust + ShadowsocksR Libev) / zmesh (zmeshd + zmeshd-ir + zmesh-ctl + luci-app-zmesh) / prplmesh (prplmesh + prplmesh-helper + wpad-mbedtls) / zte-iptv / NPU 超频 (luci-app-zte-oc) / ksmbd / cifs-mount / ntfs-3g / zram-swap / usb-net / uqmi / umbim / upnp / wol / fwupdate
             - **kmod 软件源（GitHub Pages）**：`https://lyu4662.github.io/zwrt-build/packages/packages.adb`
               - 路由器上：`echo "https://lyu4662.github.io/zwrt-build/packages/packages.adb" >> /etc/apk/repositories.d/customfeeds.list && apk update && apk add <包名>`
             - `zwrt-kmods-packages.tar.zst`：解压后为 `packages/` 目录（含 `packages.adb` 索引与全部 `kmod-*.apk`，与固件共享同一签名密钥与 vermagic），可自行放到任意 HTTP 文件服务或 GitHub Pages
