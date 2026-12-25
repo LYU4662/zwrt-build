@@ -254,6 +254,19 @@ jobs:
           # 注意：不要清理 dl 下的小文件，dl 缓存里包含 dl/go-mod-cache（Go 模块缓存），
           # 里面大量源码文件小于 1KB，删除会导致 xray-core 等 Go 包报 build constraints/no required module
 
+      - name: Preflight build strongSwan (feed 版本，提前暴露真实编译错误)
+        working-directory: zwrt
+        run: |
+          set -o pipefail
+          if ! make package/feeds/packages/strongswan/compile V=s -j"$(nproc)" > /tmp/strongswan-preflight.log 2>&1; then
+            echo "===== strongSwan 预编译失败，最后 400 行 ====="
+            tail -n 400 /tmp/strongswan-preflight.log
+            echo "===== 错误关键字 ====="
+            grep -n -iE 'error:|No such file|No rule|undefined reference|collect2|Error [0-9]' /tmp/strongswan-preflight.log | tail -n 80 || true
+            exit 1
+          fi
+          echo "strongSwan 预编译成功"
+
       - name: Build firmware
         working-directory: zwrt
         env:
