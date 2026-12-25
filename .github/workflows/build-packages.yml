@@ -351,6 +351,34 @@ jobs:
             # Linux 7.3.9 下 package/kernel/linux 打包 kmod-sound-core 时缺少 snd-compress.ko 会中断全部 kmod 构建，
             # 禁用该 kmod（依赖它的 sound 子模块会随之关闭）以保证 kmod 源完整产出
             printf '# CONFIG_PACKAGE_kmod-sound-core is not set\n' >> .config
+            # ALL_KMODS 会选中 mac80211 自带的所有老无线网卡驱动，其中 carl9170/ath 等在新内核 7.3 下已无法编译；
+            # 这里只保留 cfg80211/mac80211 核心（SK-D849N 需要的 mt7915e 在 package/kernel/mt76 中单独编译）
+            python3 - <<'PY' >> .config
+          import pathlib, re
+          mk = pathlib.Path("package/kernel/mac80211")
+          names = set()
+          for f in [mk / "Makefile"] + sorted(mk.glob("*.mk")):
+              s = f.read_text(encoding="utf-8", errors="ignore")
+              joined = re.sub(r"\\\n", " ", s)
+              for line in joined.splitlines():
+                  m = re.match(r"\s*PKG_DRIVERS\s*[+:+]?=\s*(.*)", line)
+                  if m:
+                      names.update(w for w in m.group(1).split() if re.match(r"^[A-Za-z0-9_-]+$", w))
+              names.update(re.findall(r"define\s+KernelPackage/([A-Za-z0-9_-]+)", s))
+          for n in sorted(names - {"mac80211", "cfg80211"}):
+              print(f"# CONFIG_PACKAGE_kmod-{n} is not set")
+          # mt76 也只保留 SK-D849N 需要的 MT7915/MT7916 链路，避免 ALL_KMODS 引入大量旧/无关无线驱动
+          mt76 = pathlib.Path("package/kernel/mt76")
+          mt_names = set()
+          for f in [mt76 / "Makefile"] + sorted(mt76.glob("*.mk")):
+              s = f.read_text(encoding="utf-8", errors="ignore")
+              mt_names.update(re.findall(r"define\s+KernelPackage/([A-Za-z0-9_-]+)", s))
+          keep_mt = {"mt76-core", "mt76-connac", "mt7915e", "mt7916-firmware"}
+          for n in sorted(mt_names - keep_mt):
+              if n.endswith("-default"):
+                  continue
+              print(f"# CONFIG_PACKAGE_kmod-{n} is not set")
+          PY
           fi
           if [ "${ALL_PACKAGES}" = "true" ]; then
             printf 'CONFIG_ALL=y\n' >> .config
@@ -364,6 +392,14 @@ jobs:
               exit 1
             fi
           done
+          if [ "${ALL_KMODS}" != "false" ]; then
+            if grep -Eq '^CONFIG_PACKAGE_kmod-(carl9170|ath9k|ath10k|rt2800usb)=[ym]$' .config; then
+              echo "::error::mac80211 旧无线驱动未被屏蔽：ALL_KMODS 覆盖了显式 not set"
+              grep -E '^CONFIG_PACKAGE_kmod-(carl9170|ath9k|ath10k|rt2800usb)=' .config || true
+              exit 1
+            fi
+            echo "已屏蔽的 kmod 数量: $(grep -c '^# CONFIG_PACKAGE_kmod-.* is not set$' .config || true)"
+          fi
           # 指定包含的插件必须保留（CONFIG_ALL_KMODS 模式下 kmod 会变成 =m，故允许 y/m）
           missing=""
           for sym in luci-app-zte-iptv luci-app-zte-oc luci-app-openvpn openvpn-openssl strongswan strongswan-default strongswan-swanctl strongswan-mod-openssl luci-app-strongswan-swanctl luci-app-zmesh zmeshd zmeshd-ir zmesh-ctl luci-app-ksmbd luci-app-cifs-mount ntfs-3g zram-swap kmod-usb-net-rtl8152 kmod-usb-net-rndis kmod-usb-net-cdc-ncm uqmi umbim luci-app-upnp luci-app-wol luci-app-fwupdate kmod-mt7915e kmod-mt7916-firmware zte-wlan-caldata; do
