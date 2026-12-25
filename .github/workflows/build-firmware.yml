@@ -241,8 +241,8 @@ jobs:
           echo "===== 关键插件配置 ====="
           grep -E '^CONFIG_PACKAGE_(luci-app-ssr-plus|luci-app-openvpn|openvpn-openssl|luci-app-zmesh|zmeshd|zmesh-ctl|prplmesh|wpad)' .config || true
           grep -E '^CONFIG_(ZMESH|PRPLMESH_HELPER)' .config || true
-          if grep -q '^CONFIG_OPENVPN_OPENSSL_ENABLE_DCO=y' .config; then
-            echo "::error::OPENVPN_OPENSSL_ENABLE_DCO 仍被启用，kmod-ovpn-backports 与 Linux 7.3 不兼容，请检查 my.config"
+          if grep -qE '^CONFIG_(OPENVPN_openssl_ENABLE_DCO|PACKAGE_kmod-ovpn-backports)=y' .config; then
+            echo "::error::OpenVPN DCO（OPENVPN_openssl_ENABLE_DCO/kmod-ovpn-backports）仍被启用，与 Linux 7.3 不兼容，请检查 my.config"
             exit 1
           fi
 
