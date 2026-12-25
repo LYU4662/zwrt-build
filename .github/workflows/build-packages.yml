@@ -189,16 +189,6 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      - name: Override strongSwan to 6.2.0
-        working-directory: zwrt
-        run: |
-          # feed 里固定的是 strongswan 6.0.7，在当前工具链下编译失败；用本仓库 overrides/strongswan（6.2.0）覆盖
-          rm -rf package/feeds/packages/strongswan
-          mkdir -p package/feeds/packages/strongswan
-          cp -a "${GITHUB_WORKSPACE}/overrides/strongswan/." package/feeds/packages/strongswan/
-          grep -q 'PKG_VERSION:=6.2.0' package/feeds/packages/strongswan/Makefile
-          echo "strongSwan 已覆盖为 6.2.0"
-
       - name: Patch rust host build (use official prebuilt binaries)
         working-directory: zwrt
         run: |
@@ -282,7 +272,7 @@ jobs:
           done
           # 指定包含的插件必须保留（CONFIG_ALL_KMODS 模式下 kmod 会变成 =m，故允许 y/m）
           missing=""
-          for sym in luci-app-zte-iptv luci-app-zte-oc luci-app-openvpn openvpn-openssl strongswan strongswan-default strongswan-swanctl strongswan-mod-openssl luci-app-strongswan-swanctl luci-app-zmesh zmeshd zmeshd-ir zmesh-ctl luci-app-ksmbd luci-app-cifs-mount ntfs-3g zram-swap kmod-usb-net-rtl8152 kmod-usb-net-rndis kmod-usb-net-cdc-ncm uqmi umbim luci-app-upnp luci-app-wol luci-app-fwupdate kmod-mt7915e kmod-mt7916-firmware zte-wlan-caldata; do
+          for sym in luci-app-zte-iptv luci-app-zte-oc luci-app-openvpn openvpn-openssl strongswan-default luci-app-strongswan-swanctl luci-app-zmesh zmeshd zmeshd-ir zmesh-ctl luci-app-ksmbd luci-app-cifs-mount ntfs-3g zram-swap kmod-usb-net-rtl8152 kmod-usb-net-rndis kmod-usb-net-cdc-ncm uqmi umbim luci-app-upnp luci-app-wol luci-app-fwupdate kmod-mt7915e kmod-mt7916-firmware zte-wlan-caldata; do
             if ! grep -Eq "^CONFIG_PACKAGE_${sym}=[ym]$" .config; then
               missing="${missing} ${sym}"
             fi
@@ -294,7 +284,7 @@ jobs:
             exit 1
           fi
           echo "===== 指定插件配置 ====="
-          grep -E '^CONFIG_PACKAGE_(luci-app-zte-iptv|luci-app-zte-oc|luci-app-openvpn|openvpn-openssl|strongswan|strongswan-default|strongswan-swanctl|strongswan-mod-openssl|luci-app-strongswan-swanctl|luci-app-zmesh|zmeshd|zmeshd-ir|zmesh-ctl|luci-app-ksmbd|luci-app-cifs-mount|ntfs-3g|zram-swap|kmod-usb-net-rtl8152|kmod-usb-net-rndis|kmod-usb-net-cdc-ncm|uqmi|umbim|luci-app-upnp|luci-app-wol|luci-app-fwupdate)=' .config || true
+          grep -E '^CONFIG_PACKAGE_(luci-app-zte-iptv|luci-app-zte-oc|luci-app-openvpn|openvpn-openssl|strongswan-default|strongswan-swanctl|luci-app-strongswan-swanctl|luci-app-zmesh|zmeshd|zmeshd-ir|zmesh-ctl|luci-app-ksmbd|luci-app-cifs-mount|ntfs-3g|zram-swap|kmod-usb-net-rtl8152|kmod-usb-net-rndis|kmod-usb-net-cdc-ncm|uqmi|umbim|luci-app-upnp|luci-app-wol|luci-app-fwupdate)=' .config || true
           if grep -qE '^CONFIG_(OPENVPN_openssl_ENABLE_DCO|PACKAGE_kmod-ovpn-backports)=y' .config; then
             echo "::error::OpenVPN DCO（OPENVPN_openssl_ENABLE_DCO/kmod-ovpn-backports）仍被启用，与 Linux 7.3 不兼容，请检查 my.config"
             exit 1
