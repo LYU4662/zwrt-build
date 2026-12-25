@@ -142,6 +142,44 @@ jobs:
           PATCH
           echo "已注入 mac80211 trace.h 补丁"
           cat package/kernel/mac80211/patches/subsys/999-fix-trace-h-strncpy.patch
+          # Linux 7.3 的 gpio_chip.set 改为返回 int，ath9k 的 548 补丁仍使用 void 导致 ALL_KMODS 编译 ath9k 失败
+          python3 - <<'PY'
+          p = "package/kernel/mac80211/patches/ath9k/548-ath9k_enable_gpio_chip.patch"
+          s = open(p, encoding="utf-8").read()
+          old = (
+              "+static void ath9k_gpio_pin_set(struct gpio_chip *chip, unsigned offset,\n"
+              "+\t\t\t       int value)\n"
+              "+{\n"
+              "+\tstruct ath_softc *sc = gpiochip_get_data(chip);\n"
+              "+\n"
+              "+\tath9k_hw_set_gpio(sc->sc_ah, offset, value);\n"
+              "+}\n"
+          )
+          new = (
+              "+static int ath9k_gpio_pin_set(struct gpio_chip *chip, unsigned offset,\n"
+              "+\t\t\t       int value)\n"
+              "+{\n"
+              "+\tstruct ath_softc *sc = gpiochip_get_data(chip);\n"
+              "+\n"
+              "+\tath9k_hw_set_gpio(sc->sc_ah, offset, value);\n"
+              "+\n"
+              "+\treturn 0;\n"
+              "+}\n"
+          )
+          assert old in s, "ath9k_gpio_pin_set block not found in 548 patch"
+          s = s.replace(old, new, 1)
+          for a, b in (
+              ("@@ -16,12 +16,120 @@", "@@ -16,12 +16,122 @@"),
+              ("@@ -79,6 +187,12 @@", "@@ -79,6 +189,12 @@"),
+              ("@@ -117,16 +231,23 @@", "@@ -117,16 +233,23 @@"),
+              ("@@ -135,6 +256,15 @@", "@@ -135,6 +258,15 @@"),
+          ):
+              assert a in s, a
+              s = s.replace(a, b, 1)
+          open(p, "w", encoding="utf-8").write(s)
+          print("patched 548-ath9k_enable_gpio_chip.patch: gpio_chip.set returns int")
+          PY
+          grep -n 'ath9k_gpio_pin_set' package/kernel/mac80211/patches/ath9k/548-ath9k_enable_gpio_chip.patch
 
       - name: Add extra feeds (helloworld + zmesh_prplmesh)
         working-directory: zwrt
