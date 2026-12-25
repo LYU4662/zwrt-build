@@ -34,6 +34,7 @@ for msgid, msgstr in extra.items():
         s = s.rstrip() + f'\n\nmsgid "{msgid}"\nmsgstr "{msgstr}"\n'
 po_path.write_text(s, encoding="utf-8")
 
+# 新版上游已把硬编码英文改成 _() 走 po 词库；仍兼容旧版（硬编码英文需直接替换）
 js_path = base / "htdocs/luci-static/resources/view/system/zte-oc.js"
 s = js_path.read_text(encoding="utf-8")
 js_repl = [
@@ -50,8 +51,8 @@ js_repl = [
     ("' bps/tok · Temp: '", "' bps/tok · 温度：'"),
 ]
 for a, b in js_repl:
-    assert a in s, f"JS snippet not found: {a!r}"
-    s = s.replace(a, b)
+    if a in s:
+        s = s.replace(a, b)
 js_path.write_text(s, encoding="utf-8")
 
 uc_path = base / "root/usr/share/rpcd/ucode/luci.zte-oc"
@@ -67,7 +68,7 @@ uc_repl = [
     ("'Kernel rejected frequency transition (code '", "'内核拒绝此次频率切换（错误码 '"),
 ]
 for a, b in uc_repl:
-    assert a in s, f"ucode snippet not found: {a!r}"
-    s = s.replace(a, b)
+    if a in s:
+        s = s.replace(a, b)
 uc_path.write_text(s, encoding="utf-8")
 print("patched luci-app-zte-oc i18n ok")
