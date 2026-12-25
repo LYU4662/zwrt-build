@@ -157,6 +157,16 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
+      - name: Override strongSwan to 6.2.0
+        working-directory: zwrt
+        run: |
+          # feed 里固定的是 strongswan 6.0.7，在当前工具链下编译失败；用本仓库 overrides/strongswan（6.2.0）覆盖
+          rm -rf package/feeds/packages/strongswan
+          mkdir -p package/feeds/packages/strongswan
+          cp -a "${GITHUB_WORKSPACE}/overrides/strongswan/." package/feeds/packages/strongswan/
+          grep -q 'PKG_VERSION:=6.2.0' package/feeds/packages/strongswan/Makefile
+          echo "strongSwan 已覆盖为 6.2.0"
+
       - name: Patch rust host build (use official prebuilt binaries)
         working-directory: zwrt
         run: |
@@ -227,7 +237,7 @@ jobs:
           done
           # 关键插件必须保留在最终 .config 中（feed 引入失败/依赖不满足会在这里提前报错）
           missing=""
-          for sym in luci-app-lumen rustdesk-server luci-app-rustdesk-server wireguard-tools luci-app-openvpn openvpn-openssl kmod-tun strongswan-default strongswan-swanctl strongswan-mod-x509 strongswan-mod-kernel-netlink luci-app-strongswan-swanctl luci-app-ssr-plus zmeshd zmeshd-ir zmesh-ctl luci-app-zmesh prplmesh prplmesh-helper wpad-mbedtls kmod-mt7915e kmod-mt7916-firmware zte-wlan-caldata luci-app-zte-iptv luci-app-zte-oc luci-app-ksmbd luci-app-cifs-mount ntfs-3g zram-swap kmod-usb-net-rtl8152 kmod-usb-net-rndis kmod-usb-net-cdc-ncm uqmi umbim luci-app-upnp luci-app-wol luci-app-fwupdate; do
+          for sym in luci-app-lumen rustdesk-server luci-app-rustdesk-server wireguard-tools luci-app-openvpn openvpn-openssl kmod-tun strongswan-default strongswan-swanctl strongswan-mod-openssl strongswan-mod-x509 strongswan-mod-kernel-netlink strongswan-mod-gcm strongswan-mod-eap-mschapv2 luci-app-strongswan-swanctl luci-app-ssr-plus zmeshd zmeshd-ir zmesh-ctl luci-app-zmesh prplmesh prplmesh-helper wpad-mbedtls kmod-mt7915e kmod-mt7916-firmware zte-wlan-caldata luci-app-zte-iptv luci-app-zte-oc luci-app-ksmbd luci-app-cifs-mount ntfs-3g zram-swap kmod-usb-net-rtl8152 kmod-usb-net-rndis kmod-usb-net-cdc-ncm uqmi umbim luci-app-upnp luci-app-wol luci-app-fwupdate; do
             if ! grep -q "^CONFIG_PACKAGE_${sym}=y" .config; then
               missing="${missing} ${sym}"
             fi
@@ -254,7 +264,7 @@ jobs:
           # 注意：不要清理 dl 下的小文件，dl 缓存里包含 dl/go-mod-cache（Go 模块缓存），
           # 里面大量源码文件小于 1KB，删除会导致 xray-core 等 Go 包报 build constraints/no required module
 
-      - name: Preflight build strongSwan (feed 版本，提前暴露真实编译错误)
+      - name: Preflight build strongSwan (提前暴露真实编译错误)
         working-directory: zwrt
         run: |
           set -o pipefail
@@ -276,6 +286,13 @@ jobs:
             CCACHE_DIR="$PWD/.ccache" ccache -z || true
           fi
           if ! make -j"$(nproc)"; then
+            echo "===== 构建失败，输出 strongswan 详细编译日志 ====="
+            for f in $(find logs -type f 2>/dev/null | grep -iE 'strongswan' | head -10); do
+              echo "=== $f ==="
+              tail -n 250 "$f" || true
+            done
+            echo "===== 单独重试 strongswan 查看详细错误 ====="
+            make package/feeds/packages/strongswan/compile V=s 2>&1 | tail -n 300 || true
             echo "===== 构建失败，输出 mac80211 / mt76 详细编译日志 ====="
             for f in $(find logs -type f 2>/dev/null | grep -E 'mac80211|mt76' | head -20); do
               echo "=== $f ==="
