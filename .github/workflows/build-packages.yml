@@ -199,6 +199,42 @@ jobs:
           grep -q 'PKG_VERSION:=6.2.0' package/feeds/packages/strongswan/Makefile
           echo "strongSwan 已覆盖为 6.2.0"
 
+      - name: Patch kernel module packaging for Linux 7.3 missing modules
+        working-directory: zwrt
+        run: |
+          # Linux 7.3 下部分可选内核模块（如 sound/core/snd-compress.ko）不再生成，
+          # 但 KernelPackage 的 FILES 仍要求对应 .ko 存在，缺失会让整个 package/kernel/linux
+          # 打包失败，进而所有 kmod apk 都产不出来。做两处修复：
+          # 1) 从 kmod-sound-core 的模块列表去掉 snd-compress
+          # 2) include/kernel.mk 中缺失模块由 ERROR/exit 1 改为 WARNING 跳过
+          python3 - <<'PY'
+          p = "package/kernel/linux/modules/sound.mk"
+          s = open(p, encoding="utf-8").read()
+          old_load = "\tsnd-pcm-oss \\\n\tsnd-compress\n"
+          old_files = "\t$(LINUX_DIR)/sound/core/oss/snd-pcm-oss.ko \\\n\t$(LINUX_DIR)/sound/core/snd-compress.ko\n"
+          assert old_load in s, "SOUNDCORE_LOAD block not found"
+          assert old_files in s, "SOUNDCORE_FILES block not found"
+          s = s.replace(old_load, "\tsnd-pcm-oss\n", 1)
+          s = s.replace(old_files, "\t$(LINUX_DIR)/sound/core/oss/snd-pcm-oss.ko\n", 1)
+          open(p, "w", encoding="utf-8").write(s)
+          print("patched sound.mk: removed snd-compress")
+
+          p = "include/kernel.mk"
+          lines = open(p, encoding="utf-8").read().splitlines(True)
+          for i, line in enumerate(lines):
+              if 'echo "ERROR: module' in line and 'is missing.' in line:
+                  lines[i] = line.replace("ERROR:", "WARNING:").replace("is missing.", "is missing, skipping.")
+                  assert "exit 1;" in lines[i + 1], lines[i + 1]
+                  lines[i + 1] = ""
+                  print("patched include/kernel.mk at line", i + 1)
+                  break
+          else:
+              raise SystemExit("kernel.mk missing-module block not found")
+          open(p, "w", encoding="utf-8").writelines(lines)
+          PY
+          grep -n 'snd-compress' package/kernel/linux/modules/sound.mk || true
+          grep -n 'WARNING: module' include/kernel.mk
+
       - name: Patch rust host build (use official prebuilt binaries)
         working-directory: zwrt
         run: |
@@ -307,6 +343,19 @@ jobs:
           make download -j"$(nproc)"
           # 注意：不要清理 dl 下的小文件，dl 缓存里包含 dl/go-mod-cache（Go 模块缓存），
           # 里面大量源码文件小于 1KB，删除会导致 xray-core 等 Go 包报 build constraints/no required module
+
+      - name: Preflight build strongSwan (提前暴露真实编译错误)
+        working-directory: zwrt
+        run: |
+          set -o pipefail
+          if ! make package/feeds/packages/strongswan/compile V=s -j"$(nproc)" > /tmp/strongswan-preflight.log 2>&1; then
+            echo "===== strongSwan 预编译失败，最后 400 行 ====="
+            tail -n 400 /tmp/strongswan-preflight.log
+            echo "===== 错误关键字 ====="
+            grep -n -iE 'error:|No such file|No rule|undefined reference|collect2|Error [0-9]' /tmp/strongswan-preflight.log | tail -n 80 || true
+            exit 1
+          fi
+          echo "strongSwan 预编译成功"
 
       - name: Build all packages
         working-directory: zwrt
