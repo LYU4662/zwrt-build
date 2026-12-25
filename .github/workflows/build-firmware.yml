@@ -268,6 +268,9 @@ jobs:
         working-directory: zwrt
         run: |
           set -o pipefail
+          # 单独编译 package 前必须先安装 host 工具与交叉工具链，否则会因 staging_dir/host/bin 缺少 openssl/sed 失败
+          make tools/install -j"$(nproc)"
+          make toolchain/install -j"$(nproc)"
           if ! make package/feeds/packages/strongswan/compile V=s -j"$(nproc)" > /tmp/strongswan-preflight.log 2>&1; then
             echo "===== strongSwan 预编译失败，最后 400 行 ====="
             tail -n 400 /tmp/strongswan-preflight.log
