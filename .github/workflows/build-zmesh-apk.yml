@@ -1,0 +1,266 @@
+name: Build ZMesh APK
+
+# 单独编译 zmesh 生态 apk（不编整机固件），与固件同架构、同 ABI、同签名：
+#   - zmesh 主控（fxfall/zmesh）：zmeshd-ir / zmeshd / zmesh-ctl / zmesh-mod-*（含 RoomPON 支持）
+#   - 中文界面：luci-app-zmesh + luci-i18n-zmesh-zh-cn（构建前执行 scripts/patch-zmesh-i18n.py 强制中文化）
+#   - 另外两个关联库：zmesh-agent、zmesh-prplmesh（prplmesh + prplmesh-helper）
+#   - 底层依赖包：ip-bridge / ucode* / rpcd* / luci-base / lib* 等随依赖树一并产出
+# 产物上传 GitHub Artifact，并追加到对应 Release（默认与固件同一 tag 规则）。
+on:
+  workflow_dispatch:
+    inputs:
+      zwrt_ref:
+        description: "指定 ZWRT commit SHA（留空则同步 next 最新）"
+        required: false
+        default: ""
+      release_tag:
+        description: "目标 Release tag（留空则按 ZWRT 最新 commit 自动计算）"
+        required: false
+        default: ""
+      enable_ccache:
+        description: "启用 ccache + dl 缓存加速"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+env:
+  ZWRT_REPO: https://github.com/fxfall/ZWRT.git
+  ZWRT_BRANCH: next
+  CCACHE_COMPILERCHECK: content
+  CCACHE_SLOPPINESS: file_macro,locale,time_macros
+  CCACHE_MAXSIZE: 4G
+  CCACHE_DIR: ${{ github.workspace }}/zwrt/.ccache
+
+jobs:
+  zmesh-apk:
+    name: ZMesh APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: Checkout config repo
+        uses: actions/checkout@v4
+
+      - name: Sync config repo (同步最新代码)
+        run: |
+          git fetch origin
+          git reset --hard "origin/${GITHUB_REF_NAME}"
+          echo "===== config repo HEAD ====="
+          git log -1 --oneline
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost \
+            /opt/hostedtoolcache /usr/local/.ghcup /usr/share/swift /usr/local/share/chromium \
+            /usr/local/share/powershell /opt/microsoft /usr/share/miniconda /usr/lib/mono || true
+          sudo apt-get clean
+          sudo rm -rf /var/lib/apt/lists/* || true
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -y
+          for i in 1 2 3; do
+            sudo apt-get install -y --fix-missing -o Acquire::Retries=3 \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler file flex gawk gettext \
+            gcc-multilib g++-multilib git gperf haveged help2man intltool \
+            lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev \
+            libssl-dev libtool libyaml-dev lld llvm ninja-build p7zip p7zip-full patch \
+            pkgconf python3 python3-pip python3-ply python3-docutils python3-pyelftools \
+            qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo time \
+            uglifyjs upx-ucl unzip wget xmlto xsltproc xxd zlib1g-dev zstd && { ok=1; break; }
+            echo "::warning::依赖安装失败，第 $i 次重试"
+            sudo apt-get update -y
+          done
+          [ -n "${ok:-}" ] || { echo "::error::构建依赖安装失败"; exit 1; }
+
+      - name: Clone & sync fxfall/ZWRT (同步源码)
+        id: meta
+        env:
+          ZWRT_REF: ${{ inputs.zwrt_ref }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          git clone --depth=1 -b "$ZWRT_BRANCH" "$ZWRT_REPO" zwrt
+          if [ -n "${ZWRT_REF}" ]; then
+            echo "使用指定的 ZWRT commit: ${ZWRT_REF}"
+            git -C zwrt fetch --depth=1 origin "${ZWRT_REF}"
+          else
+            git -C zwrt fetch --depth=1 origin "$ZWRT_BRANCH"
+          fi
+          git -C zwrt reset --hard FETCH_HEAD
+          echo "===== ZWRT HEAD ====="
+          git -C zwrt log -1 --format='%h %ad %s' --date=iso
+          SHA=$(git -C zwrt rev-parse --short HEAD)
+          DATE=$(TZ='Asia/Shanghai' date +'%Y%m%d')
+          TAG="$RELEASE_TAG"
+          if [ -z "$TAG" ]; then
+            TAG="zwrt-${DATE}-${SHA}"
+          fi
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "本次发布 Release tag: ${TAG}"
+
+      - name: Restore ccache & dl cache
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.enable_ccache }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            zwrt/.ccache
+            zwrt/dl
+          key: zwrt-ccache-${{ hashFiles('configs/**') }}-${{ github.run_id }}-zmesh
+          restore-keys: |
+            zwrt-ccache-${{ hashFiles('configs/**') }}-${{ github.run_id }}-
+            zwrt-ccache-${{ hashFiles('configs/**') }}-
+            zwrt-ccache-
+
+      - name: Update & install feeds
+        working-directory: zwrt
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Patch luci-app-zmesh 中文界面 (JS/菜单强制中文化)
+        working-directory: zwrt
+        run: |
+          python3 "${GITHUB_WORKSPACE}/scripts/patch-zmesh-i18n.py" package/fxfall/zmesh/luci-app-zmesh
+
+      - name: Apply zmesh-only .config
+        working-directory: zwrt
+        env:
+          ENABLE_CCACHE: ${{ inputs.enable_ccache }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib, re
+          src = pathlib.Path("../configs/my.config").read_text(encoding="utf-8")
+          keep = []
+          for line in src.splitlines():
+              s = line.strip()
+              if re.match(r"^(#\s*)?CONFIG_PACKAGE_", s):
+                  continue
+              if re.match(r"^CONFIG_LUCI_LANG_", s):
+                  continue
+              if re.match(r"^CONFIG_(STRONGSWAN_|PRPLMESH_HELPER_|OPENVPN_|ZMESH_)", s):
+                  continue
+              keep.append(line)
+          extra = """
+# ===== ZMesh 单独编译：主控 + 底层库/模块 + 中文界面 + 关联库 =====
+CONFIG_PACKAGE_zmeshd-ir=y
+CONFIG_PACKAGE_zmeshd=y
+CONFIG_PACKAGE_zmesh-ctl=y
+CONFIG_PACKAGE_zmesh-mod-easymesh=y
+CONFIG_PACKAGE_zmesh-mod-tplink-tpds=y
+CONFIG_PACKAGE_zmesh-mod-zte-oem=y
+CONFIG_PACKAGE_zmesh-mod-zml2=y
+CONFIG_PACKAGE_zmesh-mod-zmesh-ext=y
+CONFIG_PACKAGE_zmesh-mod-owrt-ubus=y
+CONFIG_PACKAGE_zmesh-mod-aimesh=y
+CONFIG_ZMESH_BUILD_FULL=y
+CONFIG_ZMESH_ENABLE_DLOPEN=y
+CONFIG_ZMESH_ZTE_ROOMPON=y
+CONFIG_PACKAGE_luci-app-zmesh=y
+CONFIG_LUCI_LANG_zh_Hans=y
+# 关联库：zmesh-agent
+CONFIG_PACKAGE_zmesh-agent=y
+CONFIG_ZMESH_AGENT_MOD_ZWRT=y
+# 关联库：zmesh-prplmesh（prplmesh + prplmesh-helper）
+CONFIG_PACKAGE_prplmesh=y
+CONFIG_PACKAGE_prplmesh-helper=y
+CONFIG_PRPLMESH_HELPER_AUTO_ADOPT_ON_BOOT=y
+# 底层依赖包（显式选中，确保产出 apk）
+CONFIG_PACKAGE_ip-bridge=y
+CONFIG_PACKAGE_ucode-mod-nl80211=y
+CONFIG_PACKAGE_rpcd-mod-ucode=y
+CONFIG_PACKAGE_luci-base=y
+"""
+          pathlib.Path(".config").write_text("\n".join(keep) + "\n" + extra + "\n", encoding="utf-8")
+          PY
+          if [ "${ENABLE_CCACHE}" = "true" ]; then
+            printf '\nCONFIG_DEVEL=y\nCONFIG_CCACHE=y\n' >> .config
+          fi
+          make defconfig
+          required="zmeshd-ir zmeshd zmesh-ctl zmesh-mod-easymesh zmesh-mod-tplink-tpds zmesh-mod-zte-oem zmesh-mod-zml2 zmesh-mod-zmesh-ext zmesh-mod-owrt-ubus zmesh-mod-aimesh luci-app-zmesh luci-i18n-zmesh-zh-cn zmesh-agent prplmesh prplmesh-helper ip-bridge ucode-mod-nl80211 rpcd-mod-ucode luci-base"
+          missing=""
+          for p in $required; do
+            grep -qE "^CONFIG_PACKAGE_${p}=[my]$" .config || missing="$missing $p"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::以下包未被 defconfig 选中:$missing"
+            grep -nE 'CONFIG_PACKAGE_(zmesh|prplmesh|luci-i18n-zmesh|ip-bridge|ucode-mod-nl80211|rpcd-mod-ucode|luci-base)|CONFIG_(ZMESH_|LUCI_LANG)' .config | head -80 || true
+            exit 1
+          fi
+          grep -nE 'CONFIG_PACKAGE_(zmeshd|zmesh-|luci-app-zmesh|luci-i18n-zmesh|zmesh-agent|prplmesh|ip-bridge|ucode-mod-nl80211|rpcd-mod-ucode|luci-base)|CONFIG_(ZMESH_|LUCI_LANG)' .config || true
+
+      - name: Build zmesh packages (最小配置 world)
+        working-directory: zwrt
+        env:
+          ENABLE_CCACHE: ${{ inputs.enable_ccache }}
+        run: |
+          set -euo pipefail
+          if [ "${ENABLE_CCACHE}" = "true" ]; then
+            CCACHE_DIR="$PWD/.ccache" ccache -z || true
+          fi
+          if ! make -j"$(nproc)" world; then
+            echo "===== world 编译失败，V=s 输出尾部日志 ====="
+            make -j1 world V=s 2>&1 | tail -n 400 || true
+            exit 1
+          fi
+          if [ "${ENABLE_CCACHE}" = "true" ]; then
+            echo "===== ccache 命中率统计 ====="
+            CCACHE_DIR="$PWD/.ccache" ccache -s || true
+          fi
+
+      - name: Collect zmesh apks (主控 + 底层包 + 中文界面 + 关联库)
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          shopt -s nullglob
+          files=(zwrt/bin/packages/*/*/*.apk)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::未产出任何 apk"
+            find zwrt/bin -maxdepth 4 -type d | head -50 || true
+            exit 1
+          fi
+          kept=0
+          for f in "${files[@]}"; do
+            base="$(basename "$f")"
+            case "$base" in
+              zmesh*|luci-app-zmesh*|luci-i18n-zmesh*|prplmesh*|ip-bridge*|ucode*|rpcd*|luci-*|ubus*|lib*|jsonfilter*|tcpdump*|getopt*|zlib*)
+                cp -v "$f" "release/${base}"
+                kept=$((kept + 1))
+                ;;
+            esac
+          done
+          echo "collected ${kept} apks"
+          for need in zmeshd-ir zmeshd zmesh-ctl zmesh-mod-easymesh zmesh-mod-tplink-tpds zmesh-mod-zte-oem zmesh-mod-zml2 zmesh-mod-zmesh-ext zmesh-mod-owrt-ubus zmesh-mod-aimesh luci-app-zmesh luci-i18n-zmesh-zh-cn zmesh-agent prplmesh prplmesh-helper; do
+            compgen -G "release/${need}-*.apk" >/dev/null || {
+              echo "::error::缺少 ${need} apk"
+              ls -l release || true
+              exit 1
+            }
+          done
+          ls -lh release/
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zmesh-apks-${{ steps.meta.outputs.sha }}
+          path: release/*.apk
+          if-no-files-found: error
+
+      - name: Upload to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          ZWRT_SHA: ${{ steps.meta.outputs.sha }}
+        run: |
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "ZWRT $TAG" \
+              --notes "- ZMesh 单独编译 apk（ZWRT \`${ZWRT_SHA}\`）：zmeshd/zmeshd-ir/zmesh-ctl/zmesh-mod-* + luci-app-zmesh(中文) + zmesh-agent + prplmesh/prplmesh-helper + 底层依赖包"
+          fi
+          gh release upload "$TAG" release/*.apk --repo "$GITHUB_REPOSITORY" --clobber
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | head -80
