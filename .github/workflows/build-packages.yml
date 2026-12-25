@@ -232,6 +232,11 @@ jobs:
         run: |
           python3 "${GITHUB_WORKSPACE}/scripts/patch-zte-oc-i18n.py" package/zte/luci-app-zte-oc
 
+      - name: Patch luci-app-zmesh 中文界面 (JS/菜单强制中文化)
+        working-directory: zwrt
+        run: |
+          python3 "${GITHUB_WORKSPACE}/scripts/patch-zmesh-i18n.py" package/fxfall/zmesh/luci-app-zmesh
+
       - name: Override strongSwan to 6.2.0
         working-directory: zwrt
         run: |
