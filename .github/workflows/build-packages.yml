@@ -227,6 +227,11 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
+      - name: Patch luci-app-zte-oc 中文界面 (修复 po Plural-Forms 并补全词条)
+        working-directory: zwrt
+        run: |
+          python3 "${GITHUB_WORKSPACE}/scripts/patch-zte-oc-i18n.py" package/zte/luci-app-zte-oc
+
       - name: Override strongSwan to 6.2.0
         working-directory: zwrt
         run: |
